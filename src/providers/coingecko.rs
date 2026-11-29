@@ -1,4 +1,4 @@
-﻿//! CoinGecko provider: spot prices, coin lists, markets, and <=365d history.
+//! CoinGecko provider: spot prices, coin lists, markets, and <=365d history.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -186,11 +186,7 @@ pub async fn price(
             "coingecko: price needs at least one id and one currency".to_string(),
         ));
     }
-    let id_list = ids
-        .iter()
-        .map(CoinId::as_str)
-        .collect::<Vec<_>>()
-        .join(",");
+    let id_list = ids.iter().map(CoinId::as_str).collect::<Vec<_>>().join(",");
     let vs_list = vs
         .iter()
         .map(Currency::as_str)
@@ -319,4 +315,3 @@ pub async fn history(
     }
     Ok(TimeSeries::new(points))
 }
-

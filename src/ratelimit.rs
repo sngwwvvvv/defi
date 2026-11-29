@@ -52,7 +52,15 @@ impl Default for Limits {
         ];
         Self(
             rows.into_iter()
-                .map(|(p, max)| (p, Limit { max, window: minute }))
+                .map(|(p, max)| {
+                    (
+                        p,
+                        Limit {
+                            max,
+                            window: minute,
+                        },
+                    )
+                })
                 .collect(),
         )
     }

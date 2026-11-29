@@ -1,4 +1,4 @@
-﻿use std::process::Command;
+use std::process::Command;
 
 fn defi() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_defi"));
@@ -40,7 +40,11 @@ fn compare_json_is_machine_readable() {
         .output()
         .unwrap();
 
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["buy_hold"], 75.0);
     assert!((value["stake"].as_f64().unwrap() - 75.6).abs() < 1e-9);
@@ -77,11 +81,9 @@ fn zero_days_is_rejected_before_any_request() {
 #[test]
 #[ignore = "needs the live PancakeSwap token list"]
 fn ambiguous_symbol_exits_1_and_lists_candidates() {
-    let out = defi()
-        .args(["dex-token", "dexe"])
-        .output()
-        .unwrap();
+    let out = defi().args(["dex-token", "dexe"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).to_ascii_lowercase().contains("ambiguous"));
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .to_ascii_lowercase()
+        .contains("ambiguous"));
 }
-

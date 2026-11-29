@@ -56,8 +56,8 @@ pub fn compare(input: &CompareInput) -> CompareResult {
     let il = il_factor(price_ratio);
 
     let days = f64::from(input.days);
-    let stake = buy_hold
-        + 0.5 * days * (input.rw_pool_a.get() / 100.0 + input.rw_pool_b.get() / 100.0);
+    let stake =
+        buy_hold + 0.5 * days * (input.rw_pool_a.get() / 100.0 + input.rw_pool_b.get() / 100.0);
     let farm = buy_hold * (1.0 + il)
         + days * (input.rw_pool_ab.get() / 100.0 + input.fees_ab.get() / 100.0);
 
@@ -120,12 +120,12 @@ pub fn iloss_surface(
             "surface: steps and max_pct must be greater than zero".to_string(),
         ));
     }
-    if !(spot_base_usd > 0.0) || !(spot_quote_usd > 0.0) {
+    if spot_base_usd <= 0.0 || spot_quote_usd <= 0.0 {
         return Err(Error::Config(
             "surface: spot prices must be positive".to_string(),
         ));
     }
-    if !(input.value_usd > 0.0) {
+    if input.value_usd <= 0.0 {
         return Err(Error::Config(
             "surface: value_usd must be positive".to_string(),
         ));
@@ -135,9 +135,8 @@ pub fn iloss_surface(
     let q_quote = (input.value_usd / 2.0) / spot_quote_usd;
 
     let evaluate = |price_base_usd: f64, price_quote_usd: f64| -> Result<SurfacePoint, Error> {
-        let ratio = Ratio::new(
-            (price_base_usd / spot_base_usd) / (price_quote_usd / spot_quote_usd),
-        )?;
+        let ratio =
+            Ratio::new((price_base_usd / spot_base_usd) / (price_quote_usd / spot_quote_usd))?;
         let il = impermanent_loss(ratio);
         let hold_value = price_base_usd * q_base + price_quote_usd * q_quote;
         Ok(SurfacePoint {

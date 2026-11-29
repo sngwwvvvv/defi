@@ -58,12 +58,10 @@ fn decode_address_reads_the_last_20_bytes() {
 
 #[test]
 fn decode_reserves_reads_the_first_two_words() {
-    let hex = format!(
-        "0x{}{}{}",
-        format!("{:064x}", 1000u128),
-        format!("{:064x}", 2000u128),
-        format!("{:064x}", 123456u128)
-    );
+    let first = format!("{:064x}", 1000u128);
+    let second = format!("{:064x}", 2000u128);
+    let third = format!("{:064x}", 123456u128);
+    let hex = format!("0x{first}{second}{third}");
     assert_eq!(bsc_rpc::decode_reserves(&hex).unwrap(), (1000, 2000));
 }
 

@@ -1,4 +1,4 @@
-﻿//! Alchemy Prices provider for history beyond CoinGecko's 365-day cap.
+//! Alchemy Prices provider for history beyond CoinGecko's 365-day cap.
 
 use std::time::Duration;
 
@@ -46,10 +46,9 @@ pub fn network_for_platform(platform: &str) -> Option<&'static str> {
 
 /// Splits a range into <=366-day windows. Adjacent windows touch at the
 /// boundary instant; `TimeSeries::merge_dedup` collapses duplicate days.
-pub fn windows(
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-) -> Result<Vec<(DateTime<Utc>, DateTime<Utc>)>, Error> {
+pub type Window = (DateTime<Utc>, DateTime<Utc>);
+
+pub fn windows(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<Window>, Error> {
     if start >= end {
         return Err(Error::Config(
             "alchemy: start must be before end".to_string(),
@@ -156,4 +155,3 @@ pub async fn historical_range(
     }
     Ok(series)
 }
-

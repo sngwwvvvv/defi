@@ -33,7 +33,7 @@ pub fn hex_decode(hex: &str) -> Result<Vec<u8>, Error> {
         .strip_prefix("0x")
         .or_else(|| hex.strip_prefix("0X"))
         .unwrap_or(hex);
-    if raw.len() % 2 != 0 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !raw.len().is_multiple_of(2) || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::Config(format!("{PROVIDER}: invalid hex {hex:?}")));
     }
     let mut out = Vec::with_capacity(raw.len() / 2);
@@ -113,9 +113,12 @@ async fn call_once(
         "params": [{"to": to.to_string(), "data": hex_encode(data)}, "latest"]
     });
     let response: Value = client
-        .post_json_raw(Provider::BscRpc, rpc, &serde_json::to_vec(&body).map_err(|e| {
-            Error::Config(format!("{PROVIDER}: request body: {e}"))
-        })?)
+        .post_json_raw(
+            Provider::BscRpc,
+            rpc,
+            &serde_json::to_vec(&body)
+                .map_err(|e| Error::Config(format!("{PROVIDER}: request body: {e}")))?,
+        )
         .await?;
     if let Some(error) = response.get("error") {
         let message = error
@@ -198,8 +201,8 @@ pub async fn rpc_batch(
                 // Batch rejected (e.g. -32000 "batch triggered rate limit").
                 let mut out = Vec::with_capacity(calls.len());
                 for call in calls {
-                    let hex = rpc_call(client, std::slice::from_ref(rpc), &call.to, &call.data)
-                        .await?;
+                    let hex =
+                        rpc_call(client, std::slice::from_ref(rpc), &call.to, &call.data).await?;
                     out.push(hex_decode(&hex)?);
                 }
                 return Ok(out);

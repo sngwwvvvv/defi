@@ -49,8 +49,7 @@ impl HistoryRequest {
     }
 }
 
-#[derive(Debug, Clone)]
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DexPair {
     pub pair_address: Address,
     pub base: TokenRef,
@@ -98,15 +97,14 @@ impl Defi {
         llama::legacy_charts(&self.http, &self.base.llama).await
     }
 
-    pub async fn prices(&self, keys: &[String]) -> Result<std::collections::HashMap<String, PricePoint>, Error> {
+    pub async fn prices(
+        &self,
+        keys: &[String],
+    ) -> Result<std::collections::HashMap<String, PricePoint>, Error> {
         llama::prices(&self.http, &self.base.llama_coins, keys).await
     }
 
-    pub async fn price(
-        &self,
-        ids: &[CoinId],
-        vs: &[Currency],
-    ) -> Result<Vec<Quote>, Error> {
+    pub async fn price(&self, ids: &[CoinId], vs: &[Currency]) -> Result<Vec<Quote>, Error> {
         coingecko::price(&self.http, &self.base.coingecko, ids, vs).await
     }
 
@@ -114,11 +112,7 @@ impl Defi {
         coingecko::coin_ids(&self.http, &self.base.coingecko).await
     }
 
-    pub async fn coin_markets(
-        &self,
-        page: u32,
-        per_page: u32,
-    ) -> Result<Vec<CoinMarket>, Error> {
+    pub async fn coin_markets(&self, page: u32, per_page: u32) -> Result<Vec<CoinMarket>, Error> {
         coingecko::coin_markets(&self.http, &self.base.coingecko, page, per_page).await
     }
 
@@ -169,9 +163,7 @@ impl Defi {
             signup_url: "https://dashboard.alchemy.com/signup",
         })?;
 
-        let listings = if request.override_symbol.is_some()
-            || request.override_contract.is_some()
-        {
+        let listings = if request.override_symbol.is_some() || request.override_contract.is_some() {
             Vec::new()
         } else {
             self.coin_ids().await?
@@ -187,8 +179,7 @@ impl Defi {
         )?;
         let end = Utc::now();
         let start = end - ChronoDuration::days(i64::from(request.days));
-        alchemy::historical_range(&self.http, &self.base.alchemy, key, &target, start, end)
-            .await
+        alchemy::historical_range(&self.http, &self.base.alchemy, key, &target, start, end).await
     }
 
     pub async fn resolve_token(&self, query: &TokenQuery) -> Result<TokenRef, Error> {
@@ -196,11 +187,7 @@ impl Defi {
         pancakeswap::resolve(&tokens, query)
     }
 
-    pub async fn dex_tokens(
-        &self,
-        filter: &DexFilter,
-        all: bool,
-    ) -> Result<Vec<DexToken>, Error> {
+    pub async fn dex_tokens(&self, filter: &DexFilter, all: bool) -> Result<Vec<DexToken>, Error> {
         dexpaprika::tokens(
             &self.http,
             &self.base.dexpaprika,
@@ -211,11 +198,7 @@ impl Defi {
         .await
     }
 
-    pub async fn dex_pools(
-        &self,
-        filter: &PoolFilter,
-        all: bool,
-    ) -> Result<Vec<DexPool>, Error> {
+    pub async fn dex_pools(&self, filter: &PoolFilter, all: bool) -> Result<Vec<DexPool>, Error> {
         dexpaprika::pools(
             &self.http,
             &self.base.dexpaprika,
@@ -240,13 +223,9 @@ impl Defi {
                 ("pancakeswap_v3", PoolKind::V3),
                 ("pancakeswap_stable", PoolKind::Stable),
             ] {
-                let pools = dexpaprika::pools_by_token(
-                    &self.http,
-                    &self.base.dexpaprika,
-                    base,
-                    dex,
-                )
-                .await?;
+                let pools =
+                    dexpaprika::pools_by_token(&self.http, &self.base.dexpaprika, base, dex)
+                        .await?;
                 if let Some(pool) = pools
                     .iter()
                     .find(|pool| pool.base == *quote || pool.quote == *quote)
@@ -323,9 +302,10 @@ pub fn alchemy_target(
         })?;
 
     for platform in ["ethereum", "binance-smart-chain", "base"] {
-        if let (Some(network), Some(raw)) =
-            (alchemy::network_for_platform(platform), listing.platforms.get(platform))
-        {
+        if let (Some(network), Some(raw)) = (
+            alchemy::network_for_platform(platform),
+            listing.platforms.get(platform),
+        ) {
             if let Ok(address) = Address::parse(raw) {
                 return Ok(AlchemyTarget::Contract {
                     network: network.to_string(),

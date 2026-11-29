@@ -1,4 +1,4 @@
-﻿use std::collections::HashMap;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -304,8 +304,18 @@ async fn run(cli: Cli) -> Result<(), Error> {
             if cli.format == OutputFormat::Csv {
                 return Err(csv_only_for_series());
             }
-            let ids: Vec<_> = ids.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).map(defi::types::CoinId::new).collect();
-            let vs: Vec<_> = vs.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).map(defi::types::Currency::new).collect();
+            let ids: Vec<_> = ids
+                .split(',')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(defi::types::CoinId::new)
+                .collect();
+            let vs: Vec<_> = vs
+                .split(',')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(defi::types::Currency::new)
+                .collect();
             print_json(&defi.price(&ids, &vs).await?)
         }
         Command::CoinMarkets { page, per_page } => {
@@ -324,7 +334,11 @@ async fn run(cli: Cli) -> Result<(), Error> {
             if cli.format == OutputFormat::Csv {
                 return Err(csv_only_for_series());
             }
-            print_json(&defi.exchange_markets(&defi::types::CoinId::new(coin_id)).await?)
+            print_json(
+                &defi
+                    .exchange_markets(&defi::types::CoinId::new(coin_id))
+                    .await?,
+            )
         }
         Command::History {
             coin_id,
@@ -344,8 +358,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
             request.override_symbol = symbol;
             match (network, address) {
                 (Some(network), Some(address)) => {
-                    request.override_contract =
-                        Some((network, Address::parse(&address)?));
+                    request.override_contract = Some((network, Address::parse(&address)?));
                 }
                 (None, None) => {}
                 _ => {
@@ -418,9 +431,8 @@ async fn run(cli: Cli) -> Result<(), Error> {
             )?;
             match grid {
                 Some(path) => {
-                    let mut text = String::from(
-                        "price_base_usd,price_quote_usd,ratio,il_pct,lp_value_usd\n",
-                    );
+                    let mut text =
+                        String::from("price_base_usd,price_quote_usd,ratio,il_pct,lp_value_usd\n");
                     for point in &surface.grid {
                         text.push_str(&format!(
                             "{},{},{},{},{}\n",
@@ -506,15 +518,13 @@ fn apply_rate_limits(config: &mut Config, entries: &[String]) -> Result<(), Erro
                 )))
             }
         };
-        let max: u32 = max.parse().map_err(|_| {
-            Error::Config(format!("--rate-limit needs a number, got {max:?}"))
-        })?;
+        let max: u32 = max
+            .parse()
+            .map_err(|_| Error::Config(format!("--rate-limit needs a number, got {max:?}")))?;
         config.limits.set(provider, max, Duration::from_secs(60));
     }
     Ok(())
 }
-
-
 
 fn write_line_png(series: &TimeSeries, path: &std::path::Path) -> Result<(), Error> {
     #[cfg(feature = "plot")]

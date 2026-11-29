@@ -25,8 +25,8 @@ impl Address {
         }
         let mut out = [0u8; 20];
         for (i, chunk) in hex.as_bytes().chunks(2).enumerate() {
-            let pair = std::str::from_utf8(chunk)
-                .map_err(|_| Error::InvalidAddress(input.to_string()))?;
+            let pair =
+                std::str::from_utf8(chunk).map_err(|_| Error::InvalidAddress(input.to_string()))?;
             out[i] = u8::from_str_radix(pair, 16)
                 .map_err(|_| Error::InvalidAddress(input.to_string()))?;
         }
@@ -284,10 +284,7 @@ mod tests {
     #[test]
     fn address_parses_and_displays_lowercase() {
         let a = Address::parse("0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82").unwrap();
-        assert_eq!(
-            a.to_string(),
-            "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82"
-        );
+        assert_eq!(a.to_string(), "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82");
     }
 
     #[test]

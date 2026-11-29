@@ -1,4 +1,4 @@
-﻿//! PancakeSwap curated token list and safe symbol resolution.
+//! PancakeSwap curated token list and safe symbol resolution.
 
 use std::time::Duration;
 
@@ -219,4 +219,3 @@ mod tests {
         assert_eq!(found.symbol, "WBNB");
     }
 }
-

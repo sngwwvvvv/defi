@@ -1,4 +1,4 @@
-﻿//! DexPaprika provider: BSC token and pool search with cursor paging.
+//! DexPaprika provider: BSC token and pool search with cursor paging.
 
 use std::time::Duration;
 
@@ -132,9 +132,8 @@ struct RawDay {
 }
 
 fn address(raw: &str) -> Result<Address, Error> {
-    Address::parse(raw).map_err(|_| {
-        Error::Config(format!("{PROVIDER}: invalid token address {raw:?}"))
-    })
+    Address::parse(raw)
+        .map_err(|_| Error::Config(format!("{PROVIDER}: invalid token address {raw:?}")))
 }
 
 fn auth_headers(key: Option<&str>) -> Vec<(&'static str, String)> {
@@ -218,7 +217,10 @@ pub async fn tokens(
             break;
         }
         if pages >= MAX_PAGES {
-            tracing::warn!(provider = PROVIDER, "cursor paging stopped at {MAX_PAGES} pages");
+            tracing::warn!(
+                provider = PROVIDER,
+                "cursor paging stopped at {MAX_PAGES} pages"
+            );
             break;
         }
         pages += 1;
@@ -273,7 +275,10 @@ pub async fn pools(
             break;
         }
         if pages >= MAX_PAGES {
-            tracing::warn!(provider = PROVIDER, "cursor paging stopped at {MAX_PAGES} pages");
+            tracing::warn!(
+                provider = PROVIDER,
+                "cursor paging stopped at {MAX_PAGES} pages"
+            );
             break;
         }
         pages += 1;
@@ -347,4 +352,3 @@ pub async fn pools_by_token(
     }
     Ok(out)
 }
-

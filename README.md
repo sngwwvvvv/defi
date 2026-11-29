@@ -3,5 +3,107 @@
 Type-safe DeFi analytics in Rust: protocol TVL, token prices and history,
 impermanent-loss math, and PancakeSwap (BSC) token/pair data.
 
-Rust port in progress. The original Python implementation is archived under
-`legacy/python/` for reference and is no longer maintained.
+This is a port of the original Python `defi` library. The Python code is archived
+under `legacy/python/` and is no longer maintained. See
+[`docs/MIGRATION.md`](docs/MIGRATION.md) for the breaking changes.
+
+## Build
+
+Requires the pinned toolchain (Rust 1.100.1, installed automatically by rustup):
+
+```sh
+cargo build --release
+cargo test
+```
+
+Optional PNG charts:
+
+```sh
+cargo build --release --features plot
+```
+
+## Environment
+
+| Variable | Purpose |
+|---|---|
+| `ALCHEMY_API_KEY` | Required for price history longer than 365 days (free key, no card) |
+| `DEXPAPRIKA_API_KEY` | Raises DexPaprika limits and enables `--all` paging (free key) |
+| `DEFI_CACHE_DIR` | Cache directory (default: `%LOCALAPPDATA%\defi\cache`, `$XDG_CACHE_HOME/defi`, or `~/.cache/defi`) |
+| `DEFI_RPC_URL` | Comma-separated BSC RPC endpoints (default: `bsc-rpc.publicnode.com`) |
+| `DEFI_TIMEOUT_SECS` | Per-request timeout in seconds (default: 30) |
+
+Alchemy keys are **per app, not per chain**: one app (and one key) can cover
+Ethereum, BSC, and Base at once.
+
+## CLI
+
+```sh
+defi iloss --ratio 0.8
+defi compare --days 20 --var-a 0 --var-b 150 \
+             --rw-a 0.01 --rw-b 0.05 --rw-ab 0.2 --fees-ab 0.01
+
+defi protocols --chain Ethereum --top 20
+defi protocol uniswap
+defi chain-tvl --chain Ethereum            # documented /v2 series
+defi chain-tvl --legacy-charts             # legacy /charts (double counts)
+
+defi price bitcoin,ethereum --vs usd,eur
+defi coin-markets --page 1 --per-page 250
+defi markets --coin-id ethereum
+defi history bitcoin --days 365
+defi history bitcoin --days 1000           # needs ALCHEMY_API_KEY
+
+defi dex-tokens --limit 100
+defi dex-pools --dex pancakeswap_v2 --limit 100
+defi dex-token cake
+defi dex-pair cake bnb                     # exact V2 reserves, on-chain
+
+defi iloss-surface --base cake --quote bnb --value 1000 \
+                   --base-pct 50 --quote-pct -25 --grid surface.csv
+```
+
+Common flags: `--format text|json|csv`, `--no-cache`, `--refresh`,
+`--timeout 30`, `--verbose`, `--rate-limit coingecko=10`.
+
+Exit codes: `0` success, `1` runtime error, `2` usage error, `3` missing API
+key, `4` rate limited after retries.
+
+### Notes on behaviour
+
+- `history --days > 365` uses Alchemy, which is USD-only. Non-USD long history
+  returns `UnsupportedCurrency`.
+- `dex-pair` supports PancakeSwap **V2 only**. A V3 or stable pool returns
+  `UnsupportedPool` with the pool address; V3 needs tick traversal, which is a
+  separate project.
+- Token symbols are resolved only against PancakeSwap's curated token list.
+  Duplicate symbols (for example `DEXE`) return the candidate addresses instead
+  of picking one.
+- `--format csv` is available for time series only.
+
+## Data sources and terms
+
+The crate calls public APIs at runtime and bundles no data.
+
+| Source | Used for |
+|---|---|
+| DefiLlama | protocol list, historical TVL, token prices |
+| CoinGecko | spot prices, coin list, exchange markets, history up to 365 days |
+| Alchemy Prices | history longer than 365 days |
+| DexPaprika | BSC token and pool search |
+| PancakeSwap token list | symbol resolution |
+| BSC public JSON-RPC | exact V2 pair reserves |
+
+- DefiLlama data is licensed for personal, non-commercial use; commercial use
+  needs a DefiLlama plan or written permission.
+- CoinGecko requires attribution ("Data provided by CoinGecko").
+- DexPaprika's API is documented as beta; confirm terms before commercial use.
+- Historical test fixtures under `tests/fixtures/` are small response-shape
+  samples, not datasets.
+
+Check the linked vendor terms before shipping anything commercial.
+
+## Reproducibility
+
+Direct dependencies are pinned with exact `=` versions, `Cargo.lock` is
+committed, and `rust-toolchain.toml` fixes Rust 1.100.1. This favours
+reproducible builds over semver deduplication for downstream library users.

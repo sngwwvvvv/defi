@@ -2,7 +2,8 @@ use defi::providers::{coingecko, llama};
 
 #[test]
 fn parses_protocol_list_with_null_tvl() {
-    let protocols = llama::parse_protocols(include_bytes!("fixtures/llama_protocols.json")).unwrap();
+    let protocols =
+        llama::parse_protocols(include_bytes!("fixtures/llama_protocols.json")).unwrap();
     assert_eq!(protocols.len(), 2);
     assert_eq!(protocols[0].name, "Uniswap");
     assert_eq!(protocols[0].tvl, Some(34643.5));
@@ -80,7 +81,8 @@ fn coin_list_includes_platforms() {
 
 #[test]
 fn coin_markets_parse_optional_fields() {
-    let markets = coingecko::parse_coin_markets(include_bytes!("fixtures/gecko_markets.json")).unwrap();
+    let markets =
+        coingecko::parse_coin_markets(include_bytes!("fixtures/gecko_markets.json")).unwrap();
     assert_eq!(markets.len(), 1);
     assert_eq!(markets[0].current_price, Some(59268.0));
     assert_eq!(markets[0].market_cap_rank, Some(1));
@@ -99,7 +101,8 @@ fn tickers_missing_spread_is_none() {
 
 #[test]
 fn market_chart_ms_becomes_datetime() {
-    let series = coingecko::parse_chart(include_bytes!("fixtures/gecko_market_chart.json")).unwrap();
+    let series =
+        coingecko::parse_chart(include_bytes!("fixtures/gecko_market_chart.json")).unwrap();
     assert_eq!(series.len(), 3);
     assert_eq!(series.last().unwrap().value, 60441.2);
     assert_eq!(

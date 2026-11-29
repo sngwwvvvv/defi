@@ -34,30 +34,21 @@ impl Default for BaseUrls {
             alchemy: alchemy::BASE.to_string(),
             dexpaprika: dexpaprika::BASE.to_string(),
             pancakeswap_tokens: pancakeswap::TOKENS_URL.to_string(),
-            bsc_rpcs: bsc_rpc::DEFAULT_RPCS.iter().map(|s| s.to_string()).collect(),
+            bsc_rpcs: bsc_rpc::DEFAULT_RPCS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
         }
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Config {
     pub http: HttpConfig,
     pub cache: CacheConfig,
     pub keys: Keys,
     pub limits: Limits,
     pub base: BaseUrls,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            http: HttpConfig::default(),
-            cache: CacheConfig::default(),
-            keys: Keys::default(),
-            limits: Limits::default(),
-            base: BaseUrls::default(),
-        }
-    }
 }
 
 impl Config {

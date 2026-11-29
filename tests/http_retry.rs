@@ -96,7 +96,8 @@ async fn error_body_in_200_becomes_api_error() {
     Mock::given(method("GET"))
         .and(path("/x"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"error": {"message": "Token not found"}})),
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"error": {"message": "Token not found"}})),
         )
         .mount(&server)
         .await;
@@ -239,7 +240,11 @@ async fn coingecko_error_envelope_becomes_api_error() {
     ));
     let c = HttpClient::new(config(0), limits, None).unwrap();
     let err = c
-        .get_json::<OkBody>(Provider::CoinGecko, &format!("{}/status", server.uri()), &[])
+        .get_json::<OkBody>(
+            Provider::CoinGecko,
+            &format!("{}/status", server.uri()),
+            &[],
+        )
         .await
         .unwrap_err();
 

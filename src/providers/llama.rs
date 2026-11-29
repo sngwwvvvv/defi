@@ -1,4 +1,4 @@
-﻿//! DefiLlama provider: protocol TVL, chain TVL, and token prices.
+//! DefiLlama provider: protocol TVL, chain TVL, and token prices.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -102,12 +102,12 @@ enum StringOrInt {
 }
 
 impl StringOrInt {
-    fn as_i64(self) -> Result<i64, Error> {
+    fn into_i64(self) -> Result<i64, Error> {
         match self {
             StringOrInt::Int(value) => Ok(value),
-            StringOrInt::Str(raw) => raw.parse::<i64>().map_err(|_| {
-                Error::Config(format!("{PROVIDER}: invalid timestamp {raw:?}"))
-            }),
+            StringOrInt::Str(raw) => raw
+                .parse::<i64>()
+                .map_err(|_| Error::Config(format!("{PROVIDER}: invalid timestamp {raw:?}"))),
         }
     }
 }
@@ -176,7 +176,7 @@ pub fn parse_chain_tvl(bytes: &[u8]) -> Result<TimeSeries, Error> {
     let raw: Vec<RawChainTvlPoint> = decode(bytes)?;
     let mut points = Vec::with_capacity(raw.len());
     for point in raw {
-        points.push(seconds_to_point(point.date.as_i64()?, point.tvl)?);
+        points.push(seconds_to_point(point.date.into_i64()?, point.tvl)?);
     }
     Ok(TimeSeries::new(points))
 }
@@ -197,7 +197,7 @@ impl RawProtocolDetail {
 fn points_from_raw(raw: Vec<RawPoint>) -> Result<Vec<Point>, Error> {
     let mut points = Vec::with_capacity(raw.len());
     for point in raw {
-        points.push(seconds_to_point(point.date.as_i64()?, point.value)?);
+        points.push(seconds_to_point(point.date.into_i64()?, point.value)?);
     }
     Ok(points)
 }
@@ -208,7 +208,11 @@ pub async fn protocols(client: &HttpClient, base: &str) -> Result<Vec<Protocol>,
         .await
 }
 
-pub async fn protocol(client: &HttpClient, base: &str, slug: &str) -> Result<ProtocolDetail, Error> {
+pub async fn protocol(
+    client: &HttpClient,
+    base: &str,
+    slug: &str,
+) -> Result<ProtocolDetail, Error> {
     let raw: RawProtocolDetail = client
         .get_json_cached(
             Provider::Llama,
@@ -220,7 +224,11 @@ pub async fn protocol(client: &HttpClient, base: &str, slug: &str) -> Result<Pro
     raw.into_detail()
 }
 
-pub async fn chain_tvl(client: &HttpClient, base: &str, chain: Option<&str>) -> Result<TimeSeries, Error> {
+pub async fn chain_tvl(
+    client: &HttpClient,
+    base: &str,
+    chain: Option<&str>,
+) -> Result<TimeSeries, Error> {
     let raw: Vec<RawChainTvlPoint> = match chain {
         Some(chain) => {
             client
@@ -245,7 +253,7 @@ pub async fn chain_tvl(client: &HttpClient, base: &str, chain: Option<&str>) -> 
     };
     let mut points = Vec::with_capacity(raw.len());
     for point in raw {
-        points.push(seconds_to_point(point.date.as_i64()?, point.tvl)?);
+        points.push(seconds_to_point(point.date.into_i64()?, point.tvl)?);
     }
     Ok(TimeSeries::new(points))
 }
@@ -263,7 +271,9 @@ pub async fn prices(
     keys: &[String],
 ) -> Result<HashMap<String, PricePoint>, Error> {
     if keys.is_empty() {
-        return Err(Error::Config("llama: prices needs at least one key".to_string()));
+        return Err(Error::Config(
+            "llama: prices needs at least one key".to_string(),
+        ));
     }
     let joined = keys.join(",");
     let raw: RawPrices = client
@@ -276,4 +286,3 @@ pub async fn prices(
         .await?;
     Ok(raw.coins)
 }
-

@@ -197,7 +197,11 @@ impl Cache {
 
 fn insert_mem(mem: &mut HashMap<String, Entry>, key: &str, entry: Entry) {
     if mem.len() >= MAX_MEM_ENTRIES && !mem.contains_key(key) {
-        if let Some(oldest) = mem.iter().min_by_key(|(_, e)| e.seq).map(|(k, _)| k.clone()) {
+        if let Some(oldest) = mem
+            .iter()
+            .min_by_key(|(_, e)| e.seq)
+            .map(|(k, _)| k.clone())
+        {
             mem.remove(&oldest);
         }
     }

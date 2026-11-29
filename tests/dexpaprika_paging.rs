@@ -1,4 +1,4 @@
-﻿use std::time::Duration;
+use std::time::Duration;
 
 use defi::error::Error;
 use defi::http::{HttpClient, HttpConfig};
@@ -110,9 +110,15 @@ async fn all_true_follows_cursor_with_key_header() {
         .mount(&server)
         .await;
 
-    let rows = dexpaprika::tokens(&client(), &server.uri(), &filter(), true, Some("api_testkey"))
-        .await
-        .unwrap();
+    let rows = dexpaprika::tokens(
+        &client(),
+        &server.uri(),
+        &filter(),
+        true,
+        Some("api_testkey"),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(rows.len(), 2);
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
@@ -122,7 +128,9 @@ async fn all_true_follows_cursor_with_key_header() {
 async fn unknown_token_is_not_found() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/networks/bsc/tokens/0x9999999999999999999999999999999999999999"))
+        .and(path(
+            "/networks/bsc/tokens/0x9999999999999999999999999999999999999999",
+        ))
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": "not found"})))
         .mount(&server)
         .await;
@@ -196,8 +204,3 @@ async fn pools_parse_token_addresses_and_liquidity() {
     );
     assert_eq!(pools[0].liquidity_usd, Some(1234.0));
 }
-
-
-
-
-

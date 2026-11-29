@@ -1,4 +1,4 @@
-﻿use std::time::Duration;
+use std::time::Duration;
 
 use defi::api::{alchemy_target, Defi, HistoryProvider, HistoryRequest};
 use defi::cache::CacheConfig;
@@ -109,13 +109,7 @@ fn long_history_prefers_contract_when_platform_exists() {
         name: "PancakeSwap".to_string(),
         platforms: [("binance-smart-chain".to_string(), A.to_string())].into(),
     }];
-    let target = alchemy_target(
-        &CoinId::new("pancakeswap-token"),
-        &listings,
-        None,
-        None,
-    )
-    .unwrap();
+    let target = alchemy_target(&CoinId::new("pancakeswap-token"), &listings, None, None).unwrap();
 
     match target {
         AlchemyTarget::Contract { network, address } => {
@@ -288,4 +282,3 @@ async fn dex_filters_reach_the_provider() {
     // The mock only serves pool search, so the token call reports a 404.
     assert!(matches!(tokens, Err(Error::NotFound { .. })));
 }
-

@@ -1,4 +1,4 @@
-﻿//! The single HTTP path every provider goes through: timeouts, retries,
+//! The single HTTP path every provider goes through: timeouts, retries,
 //! rate limiting, caching, and vendor error classification.
 
 use std::hash::{Hash, Hasher};
@@ -69,7 +69,9 @@ impl HttpClient {
         url: &str,
         query: &[(&str, String)],
     ) -> Result<T, Error> {
-        let bytes = self.execute(provider, Method::GET, url, query, &[], None).await?;
+        let bytes = self
+            .execute(provider, Method::GET, url, query, &[], None)
+            .await?;
         parse_json(provider, &bytes)
     }
 
@@ -84,17 +86,16 @@ impl HttpClient {
         if let Some(bytes) = self.cached(&key) {
             return parse_json(provider, &bytes);
         }
-        let bytes = self.execute(provider, Method::GET, url, query, &[], None).await?;
+        let bytes = self
+            .execute(provider, Method::GET, url, query, &[], None)
+            .await?;
         self.store(&key, &bytes, ttl);
         parse_json(provider, &bytes)
     }
 
-    pub async fn get_bytes(
-        &self,
-        provider: Provider,
-        url: &str,
-    ) -> Result<Vec<u8>, Error> {
-        self.execute(provider, Method::GET, url, &[], &[], None).await
+    pub async fn get_bytes(&self, provider: Provider, url: &str) -> Result<Vec<u8>, Error> {
+        self.execute(provider, Method::GET, url, &[], &[], None)
+            .await
     }
 
     /// GET with extra headers and an optional cache TTL. Used by DexPaprika,
@@ -130,8 +131,8 @@ impl HttpClient {
         url: &str,
         body: &B,
     ) -> Result<T, Error> {
-        let bytes = serde_json::to_vec(body)
-            .map_err(|e| Error::Config(format!("request body: {e}")))?;
+        let bytes =
+            serde_json::to_vec(body).map_err(|e| Error::Config(format!("request body: {e}")))?;
         let raw = self
             .execute(provider, Method::POST, url, &[], &[], Some(bytes))
             .await?;
@@ -145,8 +146,8 @@ impl HttpClient {
         body: &B,
         ttl: Duration,
     ) -> Result<T, Error> {
-        let bytes = serde_json::to_vec(body)
-            .map_err(|e| Error::Config(format!("request body: {e}")))?;
+        let bytes =
+            serde_json::to_vec(body).map_err(|e| Error::Config(format!("request body: {e}")))?;
         let key = cache_key(provider, "POST", url, &[], Some(&bytes));
         if let Some(cached) = self.cached(&key) {
             return parse_json(provider, &cached);
@@ -428,5 +429,3 @@ fn snippet(bytes: &[u8]) -> String {
     let end = bytes.len().min(200);
     String::from_utf8_lossy(&bytes[..end]).to_string()
 }
-
-
