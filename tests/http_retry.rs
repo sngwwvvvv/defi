@@ -286,3 +286,61 @@ async fn error_envelope_is_api_error_before_permissive_decode() {
     assert!(matches!(err, Error::Api { .. }));
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn server_error_over_wait_budget_is_http_not_rate_limited() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/x"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let mut cfg = config(2);
+    cfg.backoff_base = Duration::from_secs(10);
+    cfg.max_total_wait = Duration::from_secs(1);
+    let c = HttpClient::new(cfg, fast_limiter(), None).unwrap();
+    let err = c
+        .get_json::<OkBody>(Provider::Llama, &format!("{}/x", server.uri()), &[])
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(err, Error::Http { status: 500, .. }),
+        "got {err:?}"
+    );
+    assert_eq!(err.exit_code(), 1);
+}
+
+#[tokio::test]
+async fn retry_after_http_date_is_honored() {
+    let server = MockServer::start().await;
+    let when = (chrono::Utc::now() + chrono::Duration::seconds(2)).to_rfc2822();
+    Mock::given(method("GET"))
+        .and(path("/x"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", when.as_str()))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/x"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .mount(&server)
+        .await;
+
+    let mut cfg = config(2);
+    cfg.max_total_wait = Duration::from_secs(10);
+    let c = HttpClient::new(cfg, fast_limiter(), None).unwrap();
+    let start = Instant::now();
+    let body: OkBody = c
+        .get_json(Provider::Llama, &format!("{}/x", server.uri()), &[])
+        .await
+        .unwrap();
+
+    assert!(body.ok);
+    assert!(
+        start.elapsed() >= Duration::from_secs(1),
+        "waited only {:?}",
+        start.elapsed()
+    );
+}

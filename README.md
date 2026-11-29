@@ -62,8 +62,9 @@ defi iloss-surface --base cake --quote bnb --value 1000 \
                    --base-pct 50 --quote-pct -25 --grid surface.csv
 ```
 
-Common flags: `--format text|json|csv`, `--no-cache`, `--refresh`,
-`--timeout 30`, `--verbose`, `--rate-limit coingecko=10`.
+Common flags: `--format text|json|csv`, `--no-cache`, `--cache-dir <path>`,
+`--cache-max-mb 256`, `--refresh`, `--timeout 30`, `--verbose`,
+`--rate-limit coingecko=10`.
 
 Exit codes: `0` success, `1` runtime error, `2` usage error, `3` missing API
 key, `4` rate limited after retries.
@@ -77,7 +78,11 @@ key, `4` rate limited after retries.
   separate project.
 - Token symbols are resolved only against PancakeSwap's curated token list.
   Duplicate symbols (for example `DEXE`) return the candidate addresses instead
-  of picking one.
+  of picking one. `dex-pair` echoes the resolved symbol/name; address inputs keep
+  those fields empty.
+- `dex-tokens` and `dex-token` derive `price_bnb` as `price_usd / BNB price`.
+  If the BNB price is unavailable, that field stays `null` and the token data is
+  still returned.
 - Exchange markets and DEX pools without a USD valuation are excluded from list
   results, so every returned row can be compared and ranked in USD.
 - `--format csv` is available for time series and list commands; single-object

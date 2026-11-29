@@ -132,8 +132,10 @@ struct RawDay {
 }
 
 fn address(raw: &str) -> Result<Address, Error> {
-    Address::parse(raw)
-        .map_err(|_| Error::Config(format!("{PROVIDER}: invalid token address {raw:?}")))
+    Address::parse(raw).map_err(|_| Error::Data {
+        provider: PROVIDER,
+        message: format!("invalid token address {raw:?}"),
+    })
 }
 
 fn auth_headers(key: Option<&str>) -> Vec<(&'static str, String)> {

@@ -177,7 +177,10 @@ pub fn parse_chart(bytes: &[u8]) -> Result<TimeSeries, Error> {
         let ts = Utc
             .timestamp_millis_opt(ms)
             .single()
-            .ok_or_else(|| Error::Config(format!("{PROVIDER}: timestamp out of range {ms}")))?;
+            .ok_or_else(|| Error::Data {
+                provider: PROVIDER,
+                message: format!("timestamp out of range {ms}"),
+            })?;
         points.push(Point { ts, value });
     }
     Ok(TimeSeries::new(points))
@@ -303,7 +306,10 @@ pub async fn history(
         let ts = Utc
             .timestamp_millis_opt(ms)
             .single()
-            .ok_or_else(|| Error::Config(format!("{PROVIDER}: timestamp out of range {ms}")))?;
+            .ok_or_else(|| Error::Data {
+                provider: PROVIDER,
+                message: format!("timestamp out of range {ms}"),
+            })?;
         points.push(Point { ts, value });
     }
     Ok(TimeSeries::new(points))

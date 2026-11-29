@@ -201,14 +201,20 @@ impl Defi {
     }
 
     pub async fn dex_tokens(&self, filter: &DexFilter, all: bool) -> Result<Vec<DexToken>, Error> {
-        dexpaprika::tokens(
+        let mut rows = dexpaprika::tokens(
             &self.http,
             &self.base.dexpaprika,
             filter,
             all,
             self.keys.dexpaprika.as_deref(),
         )
-        .await
+        .await?;
+        if let Some(bnb) = self.bnb_price_usd().await {
+            for row in &mut rows {
+                row.price_bnb = row.price_usd.map(|price| price / bnb);
+            }
+        }
+        Ok(rows)
     }
 
     pub async fn dex_pools(&self, filter: &PoolFilter, all: bool) -> Result<Vec<DexPool>, Error> {
@@ -223,7 +229,11 @@ impl Defi {
     }
 
     pub async fn dex_token(&self, address: &Address) -> Result<DexTokenDetail, Error> {
-        dexpaprika::token(&self.http, &self.base.dexpaprika, address).await
+        let mut detail = dexpaprika::token(&self.http, &self.base.dexpaprika, address).await?;
+        if let Some(bnb) = self.bnb_price_usd().await {
+            detail.token.price_bnb = detail.token.price_usd.map(|price| price / bnb);
+        }
+        Ok(detail)
     }
 
     pub async fn dex_pair(&self, base: &Address, quote: &Address) -> Result<DexPair, Error> {
@@ -285,6 +295,18 @@ impl Defi {
             reserve_quote,
             price_base_in_quote: price,
         })
+    }
+
+    /// Wrapped BNB on BSC, priced through DefiLlama. `None` degrades quietly:
+    /// a missing BNB price must not hide the token data itself.
+    async fn bnb_price_usd(&self) -> Option<f64> {
+        let key = "bsc:0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c".to_string();
+        let prices = self.prices(std::slice::from_ref(&key)).await.ok()?;
+        prices
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(&key))
+            .map(|(_, point)| point.price)
+            .filter(|price| price.is_finite() && *price > 0.0)
     }
 }
 

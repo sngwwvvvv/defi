@@ -13,7 +13,7 @@ use defi::providers::dexpaprika::{DexFilter, PoolFilter};
 use defi::providers::llama::PricePoint;
 use defi::providers::pancakeswap::TokenQuery;
 use defi::ratelimit::Provider as RateProvider;
-use defi::types::{Address, CoinId, Currency, Pct, Ratio, TimeSeries};
+use defi::types::{Address, Chain, CoinId, Currency, Pct, Ratio, TimeSeries, TokenRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum OutputFormat {
@@ -49,6 +49,12 @@ struct Cli {
 
     #[arg(long, global = true)]
     no_cache: bool,
+
+    #[arg(long, global = true)]
+    cache_dir: Option<PathBuf>,
+
+    #[arg(long, global = true, default_value_t = 256)]
+    cache_max_mb: u64,
 
     #[arg(long, global = true)]
     refresh: bool,
@@ -216,6 +222,7 @@ async fn main() {
 async fn run(cli: Cli) -> Result<(), Error> {
     match &cli.command {
         Command::Iloss { ratio } => {
+            require_finite(&[("--ratio", *ratio)])?;
             let pct = impermanent_loss(Ratio::new(*ratio)?);
             match cli.format {
                 OutputFormat::Csv => return Err(csv_unsupported()),
@@ -235,6 +242,14 @@ async fn run(cli: Cli) -> Result<(), Error> {
             rw_ab,
             fees_ab,
         } => {
+            require_finite(&[
+                ("--var-a", *var_a),
+                ("--var-b", *var_b),
+                ("--rw-a", *rw_a),
+                ("--rw-b", *rw_b),
+                ("--rw-ab", *rw_ab),
+                ("--fees-ab", *fees_ab),
+            ])?;
             let result = compare(&CompareInput {
                 days: *days,
                 var_a: Pct::from_percent(*var_a),
@@ -256,6 +271,18 @@ async fn run(cli: Cli) -> Result<(), Error> {
             }
             return Ok(());
         }
+        Command::IlossSurface {
+            value,
+            base_pct,
+            quote_pct,
+            ..
+        } => {
+            require_finite(&[
+                ("--value", *value),
+                ("--base-pct", *base_pct),
+                ("--quote-pct", *quote_pct),
+            ])?;
+        }
         _ => {}
     }
 
@@ -271,6 +298,10 @@ async fn run(cli: Cli) -> Result<(), Error> {
     if cli.no_cache {
         config.cache.enabled = false;
     }
+    if let Some(dir) = cli.cache_dir.clone() {
+        config.cache.dir = Some(dir);
+    }
+    config.cache.max_mb = cli.cache_max_mb;
     apply_rate_limits(&mut config, &cli.rate_limit)?;
     let defi = Defi::new(config)?;
 
@@ -523,16 +554,19 @@ async fn run(cli: Cli) -> Result<(), Error> {
             if cli.format == OutputFormat::Csv {
                 return Err(csv_unsupported());
             }
-            let address = resolve_address(&defi, &input).await?;
-            print_json(&defi.dex_token(&address).await?)
+            let address = resolve_token_ref(&defi, &input).await?;
+            print_json(&defi.dex_token(&address.address).await?)
         }
         Command::DexPair { base, quote } => {
             if cli.format == OutputFormat::Csv {
                 return Err(csv_unsupported());
             }
-            let base = resolve_address(&defi, &base).await?;
-            let quote = resolve_address(&defi, &quote).await?;
-            print_json(&defi.dex_pair(&base, &quote).await?)
+            let base = resolve_token_ref(&defi, &base).await?;
+            let quote = resolve_token_ref(&defi, &quote).await?;
+            let mut pair = defi.dex_pair(&base.address, &quote.address).await?;
+            pair.base = base;
+            pair.quote = quote;
+            print_json(&pair)
         }
         Command::IlossSurface {
             base,
@@ -547,18 +581,18 @@ async fn run(cli: Cli) -> Result<(), Error> {
             if cli.format == OutputFormat::Csv {
                 return Err(csv_unsupported());
             }
-            let base = resolve_address(&defi, &base).await?;
-            let quote = resolve_address(&defi, &quote).await?;
-            let key_base = format!("bsc:{base}");
-            let key_quote = format!("bsc:{quote}");
+            let base = resolve_token_ref(&defi, &base).await?;
+            let quote = resolve_token_ref(&defi, &quote).await?;
+            let key_base = format!("bsc:{}", base.address);
+            let key_quote = format!("bsc:{}", quote.address);
             let prices = defi.prices(&[key_base.clone(), key_quote.clone()]).await?;
             let spot_base = price_of(&prices, &key_base)?;
             let spot_quote = price_of(&prices, &key_quote)?;
             let surface = iloss_surface(
                 &SurfaceInput {
                     value_usd: value,
-                    base,
-                    quote,
+                    base: base.address,
+                    quote: quote.address,
                     base_pct: Pct::from_percent(base_pct),
                     quote_pct: Pct::from_percent(quote_pct),
                     steps,
@@ -590,6 +624,17 @@ async fn run(cli: Cli) -> Result<(), Error> {
         }
         Command::Iloss { .. } | Command::Compare { .. } => Ok(()),
     }
+}
+
+fn require_finite(fields: &[(&str, f64)]) -> Result<(), Error> {
+    for (name, value) in fields {
+        if !value.is_finite() {
+            return Err(Error::Usage(format!(
+                "{name} must be a finite number, got {value}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn csv_unsupported() -> Error {
@@ -649,16 +694,19 @@ fn price_of(prices: &HashMap<String, PricePoint>, key: &str) -> Result<f64, Erro
         })
 }
 
-async fn resolve_address(defi: &Defi, input: &str) -> Result<Address, Error> {
+async fn resolve_token_ref(defi: &Defi, input: &str) -> Result<TokenRef, Error> {
     if let Ok(address) = Address::parse(input) {
-        return Ok(address);
+        return Ok(TokenRef {
+            chain: Chain::bsc(),
+            address,
+            symbol: String::new(),
+            name: String::new(),
+        });
     }
-    let token = defi
-        .resolve_token(&TokenQuery {
-            input: input.to_string(),
-        })
-        .await?;
-    Ok(token.address)
+    defi.resolve_token(&TokenQuery {
+        input: input.to_string(),
+    })
+    .await
 }
 
 fn write_line_png(series: &TimeSeries, path: &std::path::Path) -> Result<(), Error> {

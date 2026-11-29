@@ -31,7 +31,11 @@ fn config() -> Config {
         },
         keys: Keys::default(),
         limits: Limits::default(),
-        base: BaseUrls::default(),
+        base: BaseUrls {
+            // Tests that do not mock Llama must fail fast instead of using the network.
+            llama_coins: "http://127.0.0.1:1".to_string(),
+            ..BaseUrls::default()
+        },
         refresh: false,
     }
 }
@@ -310,4 +314,42 @@ async fn dex_pair_zero_reserves_is_not_found() {
     let defi = Defi::new(cfg).unwrap();
     let err = defi.dex_pair(&addr(A), &addr(B)).await.unwrap_err();
     assert!(matches!(err, Error::NotFound { .. }));
+}
+
+#[tokio::test]
+async fn dex_token_price_bnb_is_derived_from_usd() {
+    let dexpaprika = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/networks/bsc/tokens/{A}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": A,
+            "name": "PancakeSwap",
+            "symbol": "CAKE",
+            "summary": { "price_usd": 500.0, "liquidity_usd": 1000.0, "pools": 3 }
+        })))
+        .mount(&dexpaprika)
+        .await;
+    let llama = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/prices/current/bsc:0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "coins": {
+                "bsc:0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c": {
+                    "price": 250.0,
+                    "timestamp": 1
+                }
+            }
+        })))
+        .mount(&llama)
+        .await;
+
+    let mut cfg = config();
+    cfg.base.dexpaprika = dexpaprika.uri();
+    cfg.base.llama_coins = llama.uri();
+    let defi = Defi::new(cfg).unwrap();
+    let detail = defi.dex_token(&addr(A)).await.unwrap();
+
+    assert_eq!(detail.token.price_bnb, Some(2.0));
 }

@@ -33,4 +33,9 @@ Python bindings; `import defi` no longer works.
    single series or price call.
 4. **Rate limits are enforced.** CoinGecko keyless allows about 5 requests per
    minute; the client waits instead of hammering and failing.
-5. **Errors are typed.** Missing keys exit 3, exhausted retries exit 4.
+5. **Errors are typed.** Missing keys exit 3, exhausted retries exit 4. Vendor
+   responses that are malformed (bad hex, bad timestamp, non-numeric price)
+   surface as `Error::Data`, not as a configuration error.
+6. **`price_BNB` is derived, not fetched.** The free DexPaprika feed has no BNB
+   price, so it is computed as `price_usd / BNB price`; `null` if BNB is
+   unavailable. Address-only lookups still leave symbol/name empty.

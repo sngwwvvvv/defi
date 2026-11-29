@@ -34,16 +34,21 @@ pub fn hex_decode(hex: &str) -> Result<Vec<u8>, Error> {
         .or_else(|| hex.strip_prefix("0X"))
         .unwrap_or(hex);
     if !raw.len().is_multiple_of(2) || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(Error::Config(format!("{PROVIDER}: invalid hex {hex:?}")));
+        return Err(Error::Data {
+            provider: PROVIDER,
+            message: format!("invalid hex {hex:?}"),
+        });
     }
     let mut out = Vec::with_capacity(raw.len() / 2);
     for chunk in raw.as_bytes().chunks(2) {
-        let pair = std::str::from_utf8(chunk)
-            .map_err(|_| Error::Config(format!("{PROVIDER}: invalid hex {hex:?}")))?;
-        out.push(
-            u8::from_str_radix(pair, 16)
-                .map_err(|_| Error::Config(format!("{PROVIDER}: invalid hex {hex:?}")))?,
-        );
+        let pair = std::str::from_utf8(chunk).map_err(|_| Error::Data {
+            provider: PROVIDER,
+            message: format!("invalid hex {hex:?}"),
+        })?;
+        out.push(u8::from_str_radix(pair, 16).map_err(|_| Error::Data {
+            provider: PROVIDER,
+            message: format!("invalid hex {hex:?}"),
+        })?);
     }
     Ok(out)
 }
@@ -68,10 +73,10 @@ pub fn get_reserves_calldata() -> Vec<u8> {
 pub fn decode_address(word: &str) -> Result<Address, Error> {
     let bytes = hex_decode(word)?;
     if bytes.len() < 20 {
-        return Err(Error::Config(format!(
-            "{PROVIDER}: address word too short ({} bytes)",
-            bytes.len()
-        )));
+        return Err(Error::Data {
+            provider: PROVIDER,
+            message: format!("address word too short ({} bytes)", bytes.len()),
+        });
     }
     let mut out = [0u8; 20];
     out.copy_from_slice(&bytes[bytes.len() - 20..]);
@@ -81,10 +86,10 @@ pub fn decode_address(word: &str) -> Result<Address, Error> {
 pub fn decode_reserves(word: &str) -> Result<(u128, u128), Error> {
     let bytes = hex_decode(word)?;
     if bytes.len() < 64 {
-        return Err(Error::Config(format!(
-            "{PROVIDER}: reserves word too short ({} bytes)",
-            bytes.len()
-        )));
+        return Err(Error::Data {
+            provider: PROVIDER,
+            message: format!("reserves word too short ({} bytes)", bytes.len()),
+        });
     }
     let mut first = [0u8; 16];
     first.copy_from_slice(&bytes[16..32]);
@@ -174,6 +179,7 @@ pub async fn rpc_batch(
         .map_err(|e| Error::Config(format!("{PROVIDER}: request body: {e}")))?;
 
     let mut last = None;
+    let mut batch_rejected = false;
     for rpc in rpcs {
         let batch_result = match client.post_bytes(Provider::BscRpc, rpc, &body).await {
             Ok(bytes) => serde_json::from_slice::<Value>(&bytes).map_err(|source| Error::Decode {
@@ -184,38 +190,60 @@ pub async fn rpc_batch(
             Err(err) => Err(err),
         };
         match batch_result {
-            Ok(Value::Array(items)) => {
-                let mut out = Vec::with_capacity(items.len());
-                for item in items {
-                    if let Some(error) = item.get("error") {
-                        let message = error
-                            .get("message")
-                            .and_then(|m| m.as_str())
-                            .unwrap_or("rpc error");
-                        return Err(rpc_error(message));
-                    }
-                    let hex = item
-                        .get("result")
-                        .and_then(|r| r.as_str())
-                        .ok_or_else(|| rpc_error("missing result"))?;
-                    out.push(hex_decode(hex)?);
-                }
-                return Ok(out);
-            }
+            Ok(Value::Array(items)) => return ordered_results(items, calls.len()),
             Ok(_) => {
-                // Batch rejected (e.g. -32000 "batch triggered rate limit").
-                let mut out = Vec::with_capacity(calls.len());
-                for call in calls {
-                    let hex =
-                        rpc_call(client, std::slice::from_ref(rpc), &call.to, &call.data).await?;
-                    out.push(hex_decode(&hex)?);
-                }
-                return Ok(out);
+                // Batch rejected (e.g. -32000 "batch triggered rate limit");
+                // try the next endpoint before falling back to single calls.
+                batch_rejected = true;
+                last = Some(rpc_error("batch rejected"));
+                continue;
             }
             Err(err) => last = Some(err),
         }
     }
+    if batch_rejected {
+        let mut out = Vec::with_capacity(calls.len());
+        for call in calls {
+            let hex = rpc_call(client, rpcs, &call.to, &call.data).await?;
+            out.push(hex_decode(&hex)?);
+        }
+        return Ok(out);
+    }
     Err(last.unwrap_or_else(|| Error::Config(format!("{PROVIDER}: no RPC endpoints"))))
+}
+
+fn ordered_results(items: Vec<Value>, expected: usize) -> Result<Vec<Vec<u8>>, Error> {
+    let mut slots: Vec<Option<Vec<u8>>> = vec![None; expected];
+    for item in items {
+        if let Some(error) = item.get("error") {
+            let message = error
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("rpc error");
+            return Err(rpc_error(message));
+        }
+        let id = item
+            .get("id")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| rpc_error("batch item missing id"))?;
+        let index = id
+            .checked_sub(1)
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|index| *index < expected)
+            .ok_or_else(|| rpc_error("batch item id out of range"))?;
+        let hex = item
+            .get("result")
+            .and_then(|result| result.as_str())
+            .ok_or_else(|| rpc_error("missing result"))?;
+        slots[index] = Some(hex_decode(hex)?);
+    }
+    slots
+        .into_iter()
+        .enumerate()
+        .map(|(index, slot)| {
+            slot.ok_or_else(|| rpc_error(&format!("batch missing id {}", index + 1)))
+        })
+        .collect()
 }
 
 pub async fn get_pair(

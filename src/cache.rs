@@ -12,6 +12,10 @@ const MAX_DISK_BODY: usize = 5 * 1024 * 1024;
 /// Two little-endian u64: fetched_at_ms, expires_at_ms.
 const HEADER: usize = 16;
 const MAX_MEM_ENTRIES: usize = 256;
+/// Directory scans are expensive; prune every N cache writes instead of each.
+const PRUNE_EVERY: u64 = 64;
+/// Unique temp names across processes and between `Cache` instances.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
 pub struct CacheConfig {
@@ -122,6 +126,7 @@ impl Cache {
             return;
         }
         let expires = Instant::now() + ttl;
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut mem) = self.mem.lock() {
             insert_mem(
                 &mut mem,
@@ -129,7 +134,7 @@ impl Cache {
                 Entry {
                     body: body.to_vec(),
                     expires,
-                    seq: self.seq.fetch_add(1, Ordering::Relaxed),
+                    seq,
                 },
             );
         }
@@ -144,13 +149,17 @@ impl Cache {
         raw.extend_from_slice(&now_ms().to_le_bytes());
         raw.extend_from_slice(&expires_ms(ttl).to_le_bytes());
         raw.extend_from_slice(body);
-        // shortcut: one temp filename per key; concurrent writers to the same
-        // key are not expected, and the last rename wins.
-        let tmp = path.with_extension("tmp");
+        let tmp = path.with_extension(format!(
+            "{}-{}.tmp",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         if std::fs::write(&tmp, &raw).is_ok() && std::fs::rename(&tmp, &path).is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
-        self.prune(dir);
+        if seq.is_multiple_of(PRUNE_EVERY) {
+            self.prune(dir);
+        }
     }
 
     pub fn clear_expired(&self) {
@@ -337,5 +346,49 @@ mod tests {
         });
         c.put("k", b"v", Duration::from_secs(60));
         assert!(c.get("k").is_none());
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+
+    fn bin_files(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("bin"))
+            .collect()
+    }
+
+    fn total_bytes(dir: &Path) -> u64 {
+        bin_files(dir)
+            .iter()
+            .filter_map(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .sum()
+    }
+
+    #[test]
+    fn prune_runs_periodically_instead_of_on_every_put() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Cache::open(CacheConfig {
+            dir: Some(dir.path().to_path_buf()),
+            enabled: true,
+            max_mb: 1,
+        });
+        let body = vec![0u8; 700 * 1024];
+        c.put("a", &body, Duration::from_secs(60));
+        c.put("b", &body, Duration::from_secs(60));
+        assert_eq!(bin_files(dir.path()).len(), 2, "second put must not prune");
+
+        for i in 0..63 {
+            c.put(&format!("small-{i}"), b"x", Duration::from_secs(60));
+        }
+        assert!(
+            total_bytes(dir.path()) <= 1024 * 1024,
+            "periodic prune must bring the cache back under the limit"
+        );
     }
 }

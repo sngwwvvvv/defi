@@ -103,8 +103,9 @@ pub fn parse_historical(bytes: &[u8]) -> Result<TimeSeries, Error> {
     })?;
     let mut points = Vec::with_capacity(raw.data.len());
     for point in raw.data {
-        let value = point.value.parse::<f64>().map_err(|_| {
-            Error::Config(format!("{PROVIDER}: invalid price value {:?}", point.value))
+        let value = point.value.parse::<f64>().map_err(|_| Error::Data {
+            provider: PROVIDER,
+            message: format!("invalid price value {:?}", point.value),
         })?;
         points.push(Point {
             ts: point.timestamp,
@@ -143,8 +144,9 @@ pub async fn historical_range(
             .await?;
         let mut points = Vec::with_capacity(raw.data.len());
         for point in raw.data {
-            let value = point.value.parse::<f64>().map_err(|_| {
-                Error::Config(format!("{PROVIDER}: invalid price value {:?}", point.value))
+            let value = point.value.parse::<f64>().map_err(|_| Error::Data {
+                provider: PROVIDER,
+                message: format!("invalid price value {:?}", point.value),
             })?;
             points.push(Point {
                 ts: point.timestamp,

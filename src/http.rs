@@ -5,6 +5,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::{DateTime, Utc};
+
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -251,8 +253,7 @@ impl HttpClient {
                 .headers()
                 .get(reqwest::header::RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok())
-                .map(Duration::from_secs);
+                .and_then(|v| parse_retry_after(v, Utc::now()));
             let bytes = match response.bytes().await {
                 Ok(bytes) => bytes.to_vec(),
                 Err(err) => {
@@ -270,9 +271,18 @@ impl HttpClient {
                         .filter(|d| !d.is_zero())
                         .unwrap_or_else(|| self.backoff(attempt));
                     if waited.saturating_add(delay) > self.config.max_total_wait {
-                        return Err(Error::RateLimited {
-                            provider: provider.as_str(),
-                            retry_after: Some(delay),
+                        return Err(if status == 429 {
+                            Error::RateLimited {
+                                provider: provider.as_str(),
+                                retry_after: Some(delay),
+                            }
+                        } else {
+                            Error::Http {
+                                provider: provider.as_str(),
+                                status,
+                                url: url.to_string(),
+                                body: snippet(&bytes),
+                            }
                         });
                     }
                     tokio::time::sleep(delay).await;
@@ -384,6 +394,22 @@ fn cache_key_with_headers(
     key
 }
 
+/// `Retry-After` is either delta-seconds or an HTTP-date (RFC 7231).
+fn parse_retry_after(value: &str, now: DateTime<Utc>) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let when = DateTime::parse_from_rfc2822(value)
+        .ok()?
+        .with_timezone(&Utc);
+    Some(
+        when.signed_duration_since(now)
+            .to_std()
+            .unwrap_or(Duration::ZERO),
+    )
+}
+
 fn retry_after_from_body(bytes: &[u8]) -> Option<Duration> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     value
@@ -451,4 +477,18 @@ fn envelope_message(bytes: &[u8]) -> Option<String> {
 fn snippet(bytes: &[u8]) -> String {
     let end = bytes.len().min(200);
     String::from_utf8_lossy(&bytes[..end]).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_http_date_accepts_the_gmt_form() {
+        let now = DateTime::parse_from_rfc2822("Sun, 29 Nov 2026 11:59:00 +0000")
+            .unwrap()
+            .with_timezone(&Utc);
+        let delay = parse_retry_after("Sun, 29 Nov 2026 12:00:00 GMT", now).unwrap();
+        assert_eq!(delay, Duration::from_secs(60));
+    }
 }

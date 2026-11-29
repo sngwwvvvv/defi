@@ -149,3 +149,91 @@ async fn rpc_error_becomes_api_error() {
     assert!(matches!(err, Error::Api { .. }));
     assert!(err.to_string().contains("limit exceeded"));
 }
+
+#[tokio::test]
+async fn batch_results_are_matched_by_id_not_position() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"jsonrpc": "2.0", "id": 2, "result": format!("0x{}", "02".repeat(32))},
+            {"jsonrpc": "2.0", "id": 1, "result": format!("0x{}", "01".repeat(32))}
+        ])))
+        .mount(&server)
+        .await;
+
+    let calls = vec![
+        RpcCall {
+            to: addr(A),
+            data: bsc_rpc::get_reserves_calldata(),
+        },
+        RpcCall {
+            to: addr(B),
+            data: bsc_rpc::get_reserves_calldata(),
+        },
+    ];
+    let results = bsc_rpc::rpc_batch(&client(), &[server.uri()], &calls)
+        .await
+        .unwrap();
+
+    assert_eq!(results[0], vec![1u8; 32]);
+    assert_eq!(results[1], vec![2u8; 32]);
+}
+
+#[tokio::test]
+async fn batch_rejection_fails_over_to_the_next_rpc() {
+    let first = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": { "code": -32000, "message": "batch disabled" }
+        })))
+        .mount(&first)
+        .await;
+    let second = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"jsonrpc": "2.0", "id": 1, "result": format!("0x{}", "01".repeat(32))},
+            {"jsonrpc": "2.0", "id": 2, "result": format!("0x{}", "02".repeat(32))}
+        ])))
+        .mount(&second)
+        .await;
+
+    let calls = vec![
+        RpcCall {
+            to: addr(A),
+            data: bsc_rpc::get_reserves_calldata(),
+        },
+        RpcCall {
+            to: addr(B),
+            data: bsc_rpc::get_reserves_calldata(),
+        },
+    ];
+    let results = bsc_rpc::rpc_batch(&client(), &[first.uri(), second.uri()], &calls)
+        .await
+        .unwrap();
+
+    assert_eq!(results.len(), 2);
+}
+
+#[tokio::test]
+async fn non_hex_rpc_result_is_a_data_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": "0xzz"
+        })))
+        .mount(&server)
+        .await;
+
+    let err = bsc_rpc::get_reserves(&client(), &[server.uri()], &addr(A))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Data { .. }), "got {err:?}");
+}

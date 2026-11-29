@@ -1,3 +1,5 @@
+#![cfg(feature = "cli")]
+
 use std::process::Command;
 
 fn defi() -> Command {
@@ -184,4 +186,38 @@ fn verbose_history_logs_provider() {
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("coingecko"));
+}
+
+#[test]
+fn non_finite_ratio_is_a_usage_error() {
+    let out = defi().args(["iloss", "--ratio", "NaN"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("finite"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn non_finite_compare_input_is_a_usage_error() {
+    let out = defi()
+        .args(["compare", "--days", "20", "--var-a", "inf"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn cache_dir_flag_overrides_the_environment() {
+    let base = tempfile::tempdir().unwrap();
+    let cache = base.path().join("nested").join("cache");
+    let out = defi()
+        .arg("--cache-dir")
+        .arg(&cache)
+        .args(["history", "bitcoin", "--days", "0"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(cache.is_dir(), "CLI --cache-dir should be created");
 }

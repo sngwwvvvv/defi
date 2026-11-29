@@ -105,9 +105,10 @@ impl StringOrInt {
     fn into_i64(self) -> Result<i64, Error> {
         match self {
             StringOrInt::Int(value) => Ok(value),
-            StringOrInt::Str(raw) => raw
-                .parse::<i64>()
-                .map_err(|_| Error::Config(format!("{PROVIDER}: invalid timestamp {raw:?}"))),
+            StringOrInt::Str(raw) => raw.parse::<i64>().map_err(|_| Error::Data {
+                provider: PROVIDER,
+                message: format!("invalid timestamp {raw:?}"),
+            }),
         }
     }
 }
@@ -155,7 +156,10 @@ fn seconds_to_point(secs: i64, value: f64) -> Result<Point, Error> {
     let ts = Utc
         .timestamp_opt(secs, 0)
         .single()
-        .ok_or_else(|| Error::Config(format!("{PROVIDER}: timestamp out of range {secs}")))?;
+        .ok_or_else(|| Error::Data {
+            provider: PROVIDER,
+            message: format!("timestamp out of range {secs}"),
+        })?;
     Ok(Point { ts, value })
 }
 

@@ -34,18 +34,20 @@ struct RawToken {
     chain_id: u32,
 }
 
-fn from_raw(raw: RawList) -> Result<Vec<TokenRef>, Error> {
+fn from_raw(raw: RawList) -> Vec<TokenRef> {
     let mut tokens = Vec::new();
     for token in raw.tokens {
         if token.chain_id != BSC_CHAIN_ID {
             continue;
         }
-        let address = Address::parse(&token.address).map_err(|_| {
-            Error::Config(format!(
-                "{PROVIDER}: invalid token address {:?}",
-                token.address
-            ))
-        })?;
+        let Ok(address) = Address::parse(&token.address) else {
+            tracing::warn!(
+                provider = PROVIDER,
+                address = %token.address,
+                "skipping malformed curated token address"
+            );
+            continue;
+        };
         tokens.push(TokenRef {
             chain: Chain::bsc(),
             address,
@@ -53,7 +55,7 @@ fn from_raw(raw: RawList) -> Result<Vec<TokenRef>, Error> {
             name: token.name,
         });
     }
-    Ok(tokens)
+    tokens
 }
 
 pub fn parse_curated(text: &str) -> Result<Vec<TokenRef>, Error> {
@@ -62,7 +64,7 @@ pub fn parse_curated(text: &str) -> Result<Vec<TokenRef>, Error> {
         source,
         snippet: text.chars().take(200).collect(),
     })?;
-    from_raw(raw)
+    Ok(from_raw(raw))
 }
 
 /// Resolves an address directly, or a symbol against the curated list only.
@@ -115,7 +117,7 @@ pub async fn curated_tokens(client: &HttpClient, url: &str) -> Result<Vec<TokenR
     let raw: RawList = client
         .get_json_cached(Provider::PancakeStatic, url, &[], TTL_LIST)
         .await?;
-    from_raw(raw)
+    Ok(from_raw(raw))
 }
 
 #[cfg(test)]
@@ -217,5 +219,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(found.symbol, "WBNB");
+    }
+}
+
+#[cfg(test)]
+mod malformed_tests {
+    use super::*;
+
+    #[test]
+    fn malformed_curated_addresses_are_skipped_not_fatal() {
+        let json = r#"{
+            "tokens": [
+                {"name": "Good", "symbol": "GOOD", "address": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chainId": 56},
+                {"name": "Bad", "symbol": "BAD", "address": "not-an-address", "chainId": 56}
+            ]
+        }"#;
+        let tokens = parse_curated(json).unwrap();
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].symbol, "GOOD");
     }
 }

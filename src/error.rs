@@ -82,6 +82,12 @@ pub enum Error {
         message: String,
     },
 
+    #[error("{provider}: invalid data: {message}")]
+    Data {
+        provider: &'static str,
+        message: String,
+    },
+
     #[error("{provider}: quota exhausted: {message}")]
     QuotaExceeded {
         provider: &'static str,
