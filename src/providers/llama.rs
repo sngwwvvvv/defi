@@ -1,4 +1,4 @@
-﻿//! DefiLlama provider: protocol TVL, chain TVL, and token prices.
+//! DefiLlama provider: protocol TVL, chain TVL, and token prices.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -364,7 +364,7 @@ pub async fn price_chart(
         ));
     }
     let mut out = HashMap::with_capacity(keys.len());
-    for chunk in keys.chunks((MAX_CHART_POINTS / span_days as usize).max(1)) {
+    for chunk in keys.chunks((MAX_CHART_POINTS / (span_days as usize).max(1)).max(1)) {
         let joined = chunk.join(",");
         let raw: RawChart = client
             .get_json_cached(
