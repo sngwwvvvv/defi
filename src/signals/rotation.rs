@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, TimeDelta, Utc};
 
+use crate::signals::Action;
 use crate::types::TimeSeries;
 
 #[cfg(any(feature = "server", feature = "backtest"))]
@@ -139,6 +140,145 @@ fn z_scores(values: impl Iterator<Item = f64>) -> Vec<f64> {
         return vec![0.0; n];
     }
     values.iter().map(|v| (v - mean) / sd).collect()
+}
+
+/// An open rotation position as recorded by the caller.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RotationHolding {
+    pub slug: String,
+    pub entry_price_usd: Option<f64>,
+    pub opened_at: DateTime<Utc>,
+}
+
+/// A holding the plan wants closed, or cannot judge, with the rule that decided it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RotationExit {
+    pub slug: String,
+    pub action: Action,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RotationPlan {
+    pub ranked: Vec<ScoredMarket>,
+    pub entries: Vec<String>,
+    pub holds: Vec<String>,
+    pub exits: Vec<RotationExit>,
+}
+
+/// Entries and exits for the current holdings. Exit rules are checked in order; the first hit wins.
+pub fn plan(
+    markets: &[RotationMarket],
+    holdings: &[RotationHolding],
+    risk_on: bool,
+    thresholds: &RotationThresholds,
+    now: DateTime<Utc>,
+) -> RotationPlan {
+    let fresh: Vec<RotationMarket> = markets
+        .iter()
+        .filter(|market| is_fresh(market, thresholds, now))
+        .cloned()
+        .collect();
+    let ranked = score(&fresh, thresholds);
+
+    let entries = if risk_on {
+        ranked
+            .iter()
+            .take(thresholds.top_n)
+            .map(|scored| scored.slug.as_str())
+            .filter(|slug| !holdings.iter().any(|holding| holding.slug == *slug))
+            .map(str::to_string)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut holds = Vec::new();
+    let mut exits = Vec::new();
+    for holding in holdings {
+        match judge(holding, markets, &ranked, thresholds, now) {
+            Some(exit) => exits.push(exit),
+            None => holds.push(holding.slug.clone()),
+        }
+    }
+
+    RotationPlan {
+        ranked,
+        entries,
+        holds,
+        exits,
+    }
+}
+
+fn is_fresh(market: &RotationMarket, thresholds: &RotationThresholds, now: DateTime<Utc>) -> bool {
+    (now - market.observed_at).num_days() <= thresholds.max_data_age_days
+}
+
+fn judge(
+    holding: &RotationHolding,
+    markets: &[RotationMarket],
+    ranked: &[ScoredMarket],
+    thresholds: &RotationThresholds,
+    now: DateTime<Utc>,
+) -> Option<RotationExit> {
+    let exit = |action: Action, reason: String| {
+        Some(RotationExit {
+            slug: holding.slug.clone(),
+            action,
+            reasons: vec![reason],
+        })
+    };
+
+    let Some(market) = markets.iter().find(|market| market.slug == holding.slug) else {
+        return exit(Action::NoData, "no market data".to_string());
+    };
+    if !is_fresh(market, thresholds, now) {
+        let age = (now - market.observed_at).num_days();
+        return exit(Action::NoData, format!("data is {age} days old"));
+    }
+    if market.tvl7_pct < 0.0 {
+        return exit(
+            Action::Exit,
+            format!("tvl7 turned negative ({:.1}%)", market.tvl7_pct),
+        );
+    }
+    let Some(entry) = holding
+        .entry_price_usd
+        .filter(|price| price.is_finite() && *price > 0.0)
+    else {
+        return exit(Action::NoData, "no entry price recorded".to_string());
+    };
+    if market.price_usd <= entry * (1.0 - thresholds.stop_loss_pct / 100.0) {
+        let drop = (1.0 - market.price_usd / entry) * 100.0;
+        return exit(
+            Action::Exit,
+            format!(
+                "stop loss: price {:.2} vs entry {:.2} (-{:.1}%)",
+                market.price_usd, entry, drop
+            ),
+        );
+    }
+    let held_days = (now - holding.opened_at).num_days();
+    if held_days >= thresholds.max_hold_days {
+        return exit(
+            Action::Exit,
+            format!("held {held_days} days (max {})", thresholds.max_hold_days),
+        );
+    }
+    if !market.in_universe {
+        return exit(Action::Exit, "left universe".to_string());
+    }
+    match ranked.iter().position(|scored| scored.slug == holding.slug) {
+        Some(index) if index < thresholds.keep_rank => None,
+        Some(index) => exit(
+            Action::Exit,
+            format!("rank {} outside top {}", index + 1, thresholds.keep_rank),
+        ),
+        None => exit(
+            Action::Exit,
+            format!("not ranked, outside top {}", thresholds.keep_rank),
+        ),
+    }
 }
 
 /// Last point at or before `at`.
@@ -327,5 +467,209 @@ mod tests {
             }]),
             now()
         ));
+    }
+
+    fn holding(slug: &str, entry: f64, days_open: i64) -> RotationHolding {
+        RotationHolding {
+            slug: slug.to_string(),
+            entry_price_usd: Some(entry),
+            opened_at: now() - chrono::Duration::days(days_open),
+        }
+    }
+
+    fn ranks() -> Vec<RotationMarket> {
+        [
+            ("a", 60.0),
+            ("b", 50.0),
+            ("c", 40.0),
+            ("d", 30.0),
+            ("e", 20.0),
+            ("f", 10.0),
+        ]
+        .iter()
+        .map(|(slug, tvl7)| market(slug, *tvl7, 10.0, 0.0))
+        .collect()
+    }
+
+    #[test]
+    fn entries_are_the_top_three_not_already_held() {
+        let report = plan(
+            &ranks(),
+            &[holding("a", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.entries, ["b", "c"]);
+        assert!(report.exits.is_empty());
+    }
+
+    #[test]
+    fn a_held_candidate_inside_the_top_five_is_kept() {
+        let report = plan(
+            &ranks(),
+            &[holding("d", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.holds, ["d"]);
+        assert!(report.exits.is_empty());
+    }
+
+    #[test]
+    fn a_held_candidate_outside_the_top_five_exits() {
+        let report = plan(
+            &ranks(),
+            &[holding("f", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits.len(), 1);
+        assert_eq!(report.exits[0].action, Action::Exit);
+        assert!(report.exits[0].reasons[0].contains("rank"));
+    }
+
+    #[test]
+    fn a_holding_that_left_the_universe_exits() {
+        let mut markets = ranks();
+        markets[5].in_universe = false; // "f" fell below the TVL floor
+        let report = plan(
+            &markets,
+            &[holding("f", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::Exit);
+        assert!(report.exits[0].reasons[0].contains("universe"));
+    }
+
+    #[test]
+    fn risk_off_suppresses_entries_but_keeps_exits() {
+        let report = plan(
+            &ranks(),
+            &[holding("f", 10.0, 1)],
+            false,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert!(report.entries.is_empty());
+        assert_eq!(report.exits.len(), 1);
+    }
+
+    #[test]
+    fn tvl_turn_negative_exits_before_the_rank_rule() {
+        let mut markets = ranks();
+        markets[0].tvl7_pct = -1.0; // "a" is held and would otherwise rank first
+        let report = plan(
+            &markets,
+            &[holding("a", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::Exit);
+        assert!(report.exits[0].reasons[0].contains("tvl7"));
+    }
+
+    #[test]
+    fn stop_loss_triggers_at_minus_fifteen_percent() {
+        let mut markets = ranks();
+        markets[0].price_usd = 8.5; // entry 10.0
+        let report = plan(
+            &markets,
+            &[holding("a", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::Exit);
+        assert!(report.exits[0].reasons[0].contains("stop"));
+
+        markets[0].price_usd = 8.6;
+        let report = plan(
+            &markets,
+            &[holding("a", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert!(report.exits.is_empty());
+        assert_eq!(report.holds, ["a"]);
+    }
+
+    #[test]
+    fn max_holding_period_exits() {
+        let report = plan(
+            &ranks(),
+            &[holding("a", 10.0, 30)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::Exit);
+        assert!(report.exits[0].reasons[0].contains("held"));
+    }
+
+    #[test]
+    fn stale_market_is_no_data_not_an_entry() {
+        let mut markets = ranks();
+        for market in &mut markets {
+            market.observed_at = now() - chrono::Duration::days(2);
+        }
+        let report = plan(&markets, &[], true, &RotationThresholds::default(), now());
+        assert!(report.entries.is_empty());
+        assert!(report.ranked.is_empty());
+
+        let report = plan(
+            &markets,
+            &[holding("a", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::NoData);
+        assert!(report.exits[0].reasons[0].contains("old"));
+    }
+
+    #[test]
+    fn holding_without_market_data_is_no_data() {
+        let report = plan(
+            &ranks(),
+            &[holding("gone", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].slug, "gone");
+        assert_eq!(report.exits[0].action, Action::NoData);
+    }
+
+    #[test]
+    fn holding_without_entry_price_is_no_data() {
+        let report = plan(
+            &ranks(),
+            &[holding("a", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert!(report.exits.is_empty());
+
+        let report = plan(
+            &ranks(),
+            &[RotationHolding {
+                slug: "a".into(),
+                entry_price_usd: None,
+                opened_at: now(),
+            }],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::NoData);
+        assert!(report.exits[0].reasons[0].contains("entry price"));
     }
 }
