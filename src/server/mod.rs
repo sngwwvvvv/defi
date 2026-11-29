@@ -4,7 +4,7 @@ use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 
@@ -13,6 +13,7 @@ use crate::store::Db;
 
 pub mod error;
 mod read;
+mod write;
 
 pub use error::ApiError;
 
@@ -41,8 +42,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/version", get(version))
         .route("/v1/signals", get(read::list_signals))
         .route("/v1/signals/{id}", get(read::signal_detail))
-        .route("/v1/positions", get(read::list_positions))
-        .route("/v1/nav", get(read::nav))
+        .route("/v1/signals/{id}/skip", post(write::skip))
+        .route("/v1/positions", get(read::list_positions).post(write::fill))
+        .route("/v1/positions/{id}/close", post(write::close))
+        .route("/v1/positions/{id}/void", post(write::void))
+        .route("/v1/nav", get(read::nav).post(write::record_nav))
         .route("/v1/pools/{address}/snapshot", get(read::pool_snapshot))
         .route("/v1/brief", get(read::brief))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_token));

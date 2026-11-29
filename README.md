@@ -31,9 +31,27 @@ cargo build --release --features plot
 | `DEFI_CACHE_DIR` | Cache directory (default: `%LOCALAPPDATA%\defi\cache`, `$XDG_CACHE_HOME/defi`, or `~/.cache/defi`) |
 | `DEFI_RPC_URL` | Comma-separated BSC RPC endpoints (default: `bsc-rpc.publicnode.com`) |
 | `DEFI_TIMEOUT_SECS` | Per-request timeout in seconds (default: 30) |
+| `DATABASE_URL` | PostgreSQL connection string for `defi-api`, `defi-cron`, and integration tests |
+| `DEFI_API_TOKEN` | Bearer token the API requires and `defi-admin` sends |
+| `DEFI_API_URL` | Advisory API base URL for `defi-admin` (default: `http://127.0.0.1:3000`) |
+| `DEFI_MODE` | Execution mode: `OFF`, `PAPER` (default), or `LIVE` |
 
 Alchemy keys are **per app, not per chain**: one app (and one key) can cover
 Ethereum, BSC, and Base at once.
+
+## Advisory server and admin CLI
+
+```sh
+cargo run --features server --bin defi-api
+cargo run --features server --bin defi-cron -- lp
+cargo run --features cli --bin defi-admin -- nav 10000 4000
+```
+
+`defi-admin` records what you actually did and is the only write path into the
+advisory database. It needs `DEFI_API_URL` and `DEFI_API_TOKEN` and prints the
+API response verbatim. Subcommands: `fill <signal_id> <size_usd> [entry_ratio]`,
+`close <position_id> <exit_value_usd>`, `skip <signal_id>`,
+`undo <position_id>`, `nav <total_usd> <cash_usd>`. Exit codes match `defi`.
 
 ## CLI
 
