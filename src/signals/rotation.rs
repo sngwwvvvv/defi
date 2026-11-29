@@ -181,18 +181,6 @@ pub fn plan(
         .collect();
     let ranked = score(&fresh, thresholds);
 
-    let entries = if risk_on {
-        ranked
-            .iter()
-            .take(thresholds.top_n)
-            .map(|scored| scored.slug.as_str())
-            .filter(|slug| !holdings.iter().any(|holding| holding.slug == *slug))
-            .map(str::to_string)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
     let mut holds = Vec::new();
     let mut exits = Vec::new();
     for holding in holdings {
@@ -201,6 +189,19 @@ pub fn plan(
             None => holds.push(holding.slug.clone()),
         }
     }
+
+    let slots = thresholds.top_n.saturating_sub(holds.len());
+    let entries = if risk_on {
+        ranked
+            .iter()
+            .map(|scored| scored.slug.as_str())
+            .filter(|slug| !holdings.iter().any(|holding| holding.slug == *slug))
+            .take(slots)
+            .map(str::to_string)
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     RotationPlan {
         ranked,
@@ -515,6 +516,20 @@ mod tests {
         );
         assert_eq!(report.holds, ["d"]);
         assert!(report.exits.is_empty());
+        assert_eq!(report.entries, ["a", "b"]);
+    }
+
+    #[test]
+    fn held_rank_four_reduces_the_entry_count() {
+        let report = plan(
+            &ranks(),
+            &[holding("d", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.holds, ["d"]);
+        assert_eq!(report.entries, ["a", "b"]);
     }
 
     #[test]
