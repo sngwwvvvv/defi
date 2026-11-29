@@ -56,6 +56,7 @@ pub async fn rotation(
     let mut entries = Vec::new();
     let mut skipped = Vec::new();
     let mut coins: Option<Vec<CoinListing>> = None;
+    let mut coins_failed = false;
     for group in groups {
         let skip = |reason: String| Skipped {
             slug: group.slug.clone(),
@@ -81,10 +82,16 @@ pub async fn rotation(
             match non_empty(detail.meta.gecko_id.as_deref()).or_else(|| group.gecko_id.clone()) {
                 Some(id) => id,
                 None => {
-                    if coins.is_none() {
-                        coins = Some(defi.coin_ids().await?);
+                    if coins.is_none() && !coins_failed {
+                        match defi.coin_ids().await {
+                            Ok(listing) => coins = Some(listing),
+                            Err(_) => coins_failed = true,
+                        }
                     }
-                    let listing = coins.as_deref().unwrap_or_default();
+                    let Some(listing) = coins.as_deref() else {
+                        skipped.push(skip("coin list unavailable".to_string()));
+                        continue;
+                    };
                     match match_symbol(listing, detail.meta.symbol.as_deref(), &group.slug) {
                         Some(id) => id,
                         None => {

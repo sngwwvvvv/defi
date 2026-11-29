@@ -13,7 +13,7 @@ use defi::ratelimit::Limits;
 use defi::signals::lp::LpThresholds;
 use defi::types::Address;
 use serde_json::json;
-use wiremock::matchers::{body_string_contains, method, path};
+use wiremock::matchers::{body_string_contains, method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const A: &str = "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82";
@@ -95,6 +95,13 @@ fn pool_row(
 async fn candidates_keep_only_curated_pancakeswap_v2_pools() {
     let tokens = MockServer::start().await;
     mount_curated_list(&tokens).await;
+    // Candidate filtering also quotes the stablecoins; none of A/B is one, so the
+    // body only has to make the call succeed.
+    Mock::given(method("GET"))
+        .and(path_regex("^/prices/current/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "coins": {} })))
+        .mount(&tokens)
+        .await;
 
     let dexpaprika = MockServer::start().await;
     Mock::given(method("GET"))
@@ -118,6 +125,7 @@ async fn candidates_keep_only_curated_pancakeswap_v2_pools() {
 
     let mut cfg = config();
     cfg.base.pancakeswap_tokens = format!("{}/tokens.json", tokens.uri());
+    cfg.base.llama_coins = tokens.uri();
     cfg.base.dexpaprika = dexpaprika.uri();
     let defi = Defi::new(cfg).unwrap();
 

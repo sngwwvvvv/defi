@@ -59,6 +59,9 @@ pub struct Report {
     pub full: SegmentReport,
     pub train: SegmentReport,
     pub holdout: SegmentReport,
+    /// §6.5 kill criterion: the holdout beats the benchmark after costs.
+    pub benchmark_kill: bool,
+    /// Combined gate: enchmark_kill and the §11.1 holdout drawdown limit.
     pub verdict: Verdict,
     pub excluded: Vec<String>,
     pub warnings: Vec<String>,
@@ -99,6 +102,16 @@ pub async fn run(
         .map(|first| (now - first.ts).num_days())
         .min()
         .unwrap_or(0);
+    let stale_before = now - Duration::days(MAX_STALE_DAYS);
+    if benchmark
+        .iter()
+        .any(|series| series.last().is_none_or(|last| last.ts < stale_before))
+    {
+        return Err(Error::Data {
+            provider: "backtest",
+            message: "benchmark history is stale".to_string(),
+        });
+    }
     let days = [425, 365]
         .into_iter()
         .find(|days| reach >= *days)
@@ -172,13 +185,22 @@ impl fmt::Display for Report {
                 segment.excess_pct
             )?;
         }
-        let verdict = match self.verdict {
-            Verdict::Pass => "PASS",
-            Verdict::Fail => "FAIL",
-        };
+        let gate = |passed: bool| if passed { "PASS" } else { "FAIL" };
+        let live_gate = self.holdout.max_drawdown_pct >= -MAX_HOLDOUT_DRAWDOWN_PCT;
         writeln!(
             f,
-            "verdict    {verdict}  (holdout excess > 0 and mdd <= {MAX_HOLDOUT_DRAWDOWN_PCT}%)"
+            "bench kill  {}  (after-cost excess > 0)",
+            gate(self.benchmark_kill)
+        )?;
+        writeln!(
+            f,
+            "live gate   {}  (holdout mdd <= {MAX_HOLDOUT_DRAWDOWN_PCT}%)",
+            gate(live_gate)
+        )?;
+        writeln!(
+            f,
+            "verdict     {}  (requires both)",
+            gate(self.verdict == Verdict::Pass)
         )?;
         writeln!(f, "warnings   {}", join_or_dash(&self.warnings))?;
         write!(f, "excluded   {}", join_or_dash(&self.excluded))

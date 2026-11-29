@@ -99,10 +99,8 @@ pub fn simulate(input: &SimInput, thresholds: &RotationThresholds) -> Report {
     let train = seg("train", (warmup, split_at));
     let holdout = seg("holdout", (split_at, input.days));
 
-    let verdict = if !benchmark_missing
-        && holdout.excess_pct > 0.0
-        && holdout.max_drawdown_pct >= -MAX_HOLDOUT_DRAWDOWN_PCT
-    {
+    let benchmark_kill = !benchmark_missing && holdout.excess_pct > 0.0;
+    let verdict = if benchmark_kill && holdout.max_drawdown_pct >= -MAX_HOLDOUT_DRAWDOWN_PCT {
         Verdict::Pass
     } else {
         Verdict::Fail
@@ -120,6 +118,7 @@ pub fn simulate(input: &SimInput, thresholds: &RotationThresholds) -> Report {
         full,
         train,
         holdout,
+        benchmark_kill,
         verdict,
         excluded: Vec::new(),
         warnings,
@@ -365,6 +364,7 @@ mod tests {
         );
         assert!(report.full.return_pct > 0.0);
         assert!(report.holdout.excess_pct > 0.0);
+        assert!(report.benchmark_kill);
         assert_eq!(report.verdict, Verdict::Pass);
         assert_eq!(report.full.label, "full");
         assert_eq!(report.train.label, "train");
@@ -380,6 +380,7 @@ mod tests {
             &RotationThresholds::default(),
         );
         assert!(report.holdout.excess_pct < 0.0);
+        assert!(!report.benchmark_kill);
         assert_eq!(report.verdict, Verdict::Fail);
     }
 
@@ -473,6 +474,7 @@ mod tests {
             .filter(|w| *w == "benchmark data missing")
             .count();
         assert_eq!(count, 1);
+        assert!(!report.benchmark_kill);
         assert_eq!(report.verdict, Verdict::Fail);
     }
 }

@@ -389,6 +389,84 @@ async fn held_protocol_outside_the_universe_still_exits() {
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
+async fn discovery_failure_still_evaluates_held_positions() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/protocols"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    mount_regime(&server, 100.0, 120.0).await;
+    mount_detail(&server, "old", detail("old", "oldcoin", "Ethereum", 2.0e9)).await;
+    mount_chart(&server, &[("oldcoin", 10.0, 10.5)]).await;
+    let db = test_db().await;
+    store::protocols::upsert(
+        &db,
+        &store::protocols::ProtocolRecord {
+            slug: "old".to_string(),
+            name: Some("old".to_string()),
+            gecko_id: Some("oldcoin".to_string()),
+            category: None,
+            chains: vec!["Ethereum".to_string()],
+        },
+    )
+    .await
+    .unwrap();
+    let signal_id = store::signals::insert(
+        &db,
+        &NewSignal {
+            strategy: Strategy::Rotation,
+            subject_type: "protocol".to_string(),
+            subject_id: "old".to_string(),
+            action: Action::Enter,
+            score: None,
+            facts: json!({}),
+            invalidation: json!({}),
+            thresholds_version: "seed".to_string(),
+            code_version: "seed".to_string(),
+            mode: Mode::Paper,
+            expires_at: None,
+            dedupe_key: "seed|old".to_string(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO positions (id, signal_id, strategy, subject_id, mode, opened_at, \
+         entry_price_usd, size_usd, ratio_source, status) \
+         VALUES ($1, $2, 'rotation', 'old', 'PAPER', $3, 10.0, 1000.0, 'human', 'open')",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(signal_id)
+    .bind(now() - chrono::Duration::days(2))
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let defi = Defi::new(config(&server)).unwrap();
+
+    let stats = rotation::run(
+        &defi,
+        &db,
+        &RotationThresholds::default(),
+        Mode::Paper,
+        now(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(stats.universe, 0);
+    let held: Vec<Signal> = rotation_signals(&db)
+        .await
+        .into_iter()
+        .filter(|signal| signal.subject_id == "old" && signal.action != Action::Enter)
+        .collect();
+    assert_eq!(held.len(), 1);
+    assert!(matches!(held[0].action, Action::Exit | Action::NoData));
+}
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
 async fn protocol_without_price_is_not_a_candidate() {
     let _guard = DB_LOCK.lock().await;
     let server = MockServer::start().await;

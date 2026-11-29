@@ -143,6 +143,7 @@ async fn run_excludes_short_history_and_reports_the_holdout() {
     assert_eq!(report.days, 425);
     assert!(report.warnings.iter().any(|w| w.contains("survivorship")));
     assert!(matches!(report.verdict, Verdict::Pass | Verdict::Fail));
+    assert!(report.benchmark_kill || report.verdict == Verdict::Fail);
     let table = report.to_string();
     assert!(table.contains("days=425  warmup=30  train=300  holdout=95"));
     assert!(table.contains("excluded   short"));
@@ -170,4 +171,33 @@ async fn run_rejects_a_benchmark_shorter_than_a_year() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("backtest"), "{error}");
+}
+
+#[tokio::test]
+async fn run_rejects_a_stale_benchmark() {
+    let server = MockServer::start().await;
+    get(&server, "/protocols", json!([])).await;
+    let coins: serde_json::Map<String, Value> = ["bitcoin", "ethereum"]
+        .into_iter()
+        .map(|id| {
+            let prices: Vec<Value> = (0..430)
+                .map(|i| {
+                    let ts = now() - TimeDelta::days(30 + 429 - i);
+                    json!({"timestamp": ts.timestamp(), "price": 100.0})
+                })
+                .collect();
+            (format!("coingecko:{id}"), json!({ "prices": prices }))
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path_regex("/chart/.*"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "coins": coins })))
+        .mount(&server)
+        .await;
+    get(&server, "/v2/historicalChainTvl", json!([])).await;
+
+    let error = backtest::run(&defi(&server), &RotationThresholds::default(), now())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("stale"), "{error}");
 }

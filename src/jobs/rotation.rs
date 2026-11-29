@@ -120,8 +120,14 @@ async fn collect_and_evaluate(
 ) -> Result<RunOutcome, Error> {
     // Missing or short history is risk-off: never a default of risk-on.
     let risk_on = regime::risk_on(defi).await;
-    let (universe, mut skipped) = universe::rotation(defi, thresholds).await?;
     let mut errors = Vec::new();
+    let (universe, mut skipped) = match universe::rotation(defi, thresholds).await {
+        Ok(found) => found,
+        Err(error) => {
+            errors.push(format!("universe: {error}"));
+            (Vec::new(), Vec::new())
+        }
+    };
 
     // OFF has no mode of its own in positions; watching every open position keeps
     // exits alive while entries are suppressed.
@@ -346,17 +352,25 @@ async fn collect_and_evaluate(
             "keep_rank": thresholds.keep_rank,
         });
         let notice = signal(&exit.slug, exit.action, None, facts, invalidation);
-        if let Some(id) = signals::insert(db, &notice).await? {
-            tracing::info!(
-                signal = %id,
-                protocol = exit.slug,
-                action = exit.action.as_str(),
-                "signal created"
-            );
-            match exit.action {
-                Action::Exit => stats.exited += 1,
-                Action::NoData => stats.no_data += 1,
-                _ => {}
+        match signals::insert(db, &notice).await {
+            Ok(Some(id)) => {
+                tracing::info!(
+                    signal = %id,
+                    protocol = exit.slug,
+                    action = exit.action.as_str(),
+                    "signal created"
+                );
+                match exit.action {
+                    Action::Exit => stats.exited += 1,
+                    Action::NoData => stats.no_data += 1,
+                    _ => {}
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                errors.push(format!("store signal {}: {error}", exit.slug));
+                // An unrecorded exit must not look like a clean run.
+                stats.no_data += 1;
             }
         }
     }

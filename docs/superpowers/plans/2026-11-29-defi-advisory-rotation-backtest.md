@@ -1341,12 +1341,14 @@ segment      return%      mdd%    bench%   excess%
 full           -5.56    -46.13    -48.83     43.27
 train          -6.62    -46.13    -30.68     24.06
 holdout         7.78    -16.68    -26.38     34.16
-verdict    FAIL  (holdout excess > 0 and mdd <= 10%)
+bench kill  PASS  (after-cost excess > 0)
+live gate   FAIL  (holdout mdd <= 10%)
+verdict     FAIL  (requires both)
 warnings   survivorship bias: only protocols with full history are included
 excluded   ssv-network
 ```
 
-- `verdict`: **FAIL**. holdout 초과수익은 +34.16%p로 양수지만 holdout MDD가 -16.68%로 한도(-10%)를 넘었다.
+- 벤치마크 kill(§6.5): **PASS** (+34.16%p 초과수익). 라이브 게이트(§11.1): **FAIL** (holdout MDD -16.68%, 한도 -10%). 종합 `verdict`: **FAIL**. 위 표의 수치는 이 구분 이전 실행에서 기록한 그대로이며 바꾸지 않았다(당시 출력은 `verdict` 한 줄).
 - holdout 수익률 +7.78%, 벤치마크(BTC/ETH 50/50) -26.38%. 초과수익은 대부분 하락장 회피에서 나온다.
 - 제외된 프로토콜: `ssv-network`(제외 사유는 기록하지 않는다. 사유별 기록은 이월).
 - 이 결과는 정보용이다. 실자금 게이트는 Plan 4의 페이퍼 트레이딩이다.
