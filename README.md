@@ -50,7 +50,12 @@ cargo run --features server --bin defi-api
 cargo run --features server --bin defi-cron -- lp
 cargo run --features server --bin defi-cron -- rotation
 cargo run --features cli --bin defi-admin -- nav 10000 4000
+cargo run --features backtest --bin defi-backtest
 ```
+
+`defi-backtest` needs no environment variables or database. It fetches about 425 days of history from
+DefiLlama, prints the train/holdout table for the rotation rules, and its verdict is informational until
+Plan 4's paper-trading gate. Set `DEFI_TIMEOUT_SECS=120` for the large `/protocol/{slug}` responses.
 
 `defi-admin` records what you actually did and is the only write path into the
 advisory database. It needs `DEFI_API_URL` and `DEFI_API_TOKEN` and prints the

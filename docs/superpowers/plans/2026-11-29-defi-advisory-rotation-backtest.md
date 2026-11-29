@@ -1333,7 +1333,24 @@ git commit -m "feat: add defi-backtest report"
 
 ## Backtest Result
 
-(실행 후 채운다. `verdict`, `holdout` 수익률/초과수익/MDD, 제외된 프로토콜 목록.)
+2026-11-29 실행(`DEFI_TIMEOUT_SECS=120 cargo run --features backtest --bin defi-backtest`, 425일 창).
+
+```
+window     days=425  warmup=30  train=300  holdout=95
+segment      return%      mdd%    bench%   excess%
+full           -5.56    -46.13    -48.83     43.27
+train          -6.62    -46.13    -30.68     24.06
+holdout         7.78    -16.68    -26.38     34.16
+verdict    FAIL  (holdout excess > 0 and mdd <= 10%)
+warnings   survivorship bias: only protocols with full history are included
+excluded   ssv-network
+```
+
+- `verdict`: **FAIL**. holdout 초과수익은 +34.16%p로 양수지만 holdout MDD가 -16.68%로 한도(-10%)를 넘었다.
+- holdout 수익률 +7.78%, 벤치마크(BTC/ETH 50/50) -26.38%. 초과수익은 대부분 하락장 회피에서 나온다.
+- 제외된 프로토콜: `ssv-network`(창 시작 시점의 TVL/가격이 없거나 최근 7일 데이터가 없음).
+- 이 결과는 정보용이다. 실자금 게이트는 Plan 4의 페이퍼 트레이딩이다.
+- `/chart`는 키 수 × span이 500 포인트를 넘으면 400을 반환한다. 백테스트는 키 하나씩 요청한다.
 
 ## Execution Notes
 

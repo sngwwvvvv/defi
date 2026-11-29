@@ -63,7 +63,7 @@ fn price_at(series: &[ProtocolSeries], slug: &str, at: DateTime<Utc>) -> Option<
 }
 
 /// Train/holdout lengths; unsupported window lengths fall back to a 3:1 split.
-fn split(days: usize) -> (usize, usize, usize) {
+pub(super) fn split(days: usize) -> (usize, usize, usize) {
     window(days).unwrap_or_else(|_| {
         let warmup = WARMUP.min(days);
         let rest = days - warmup;
@@ -112,6 +112,7 @@ pub fn simulate(input: &SimInput, thresholds: &RotationThresholds) -> Report {
         warnings.push("benchmark data missing".to_string());
     }
     Report {
+        days: input.days,
         full,
         train,
         holdout,
