@@ -500,8 +500,19 @@ runs(id bigserial primary key, job text, started_at timestamptz,
 
 - 벤치마크(BTC/ETH 50:50) 대비 비용 후 초과수익 > 0
 - 최대 낙폭 <= **10%**
-- 평가된 신호 >= **8개**, 데이터 장애로 인한 `NO_DATA` <= **2회**
+- 평가된 `ENTER` 신호 >= **8개**, 데이터 장애로 인한 `NO_DATA` <= **2회**
 - 규칙 위반(한도 초과, 미기록 체결) **0회**
+
+**레짐 규약 (2026-11-29 추가).** 위 조건은 `RISK_ON`인 run에서만 측정한다.
+
+- `RISK_OFF`가 `ENTER`를 억제한 기간은 관측 주간으로 세지 않는다. 8주는 "그 주에 `RISK_ON` run이
+  한 번 이상 있었던 주" 8개를 뜻한다.
+- 근거는 `runs.stats.regime`이며, 주 단위 판정은
+  `select date_trunc('week', started_at) w, bool_or(stats->>'regime' = 'RISK_ON') on_flag from runs
+  where job='lp' group by 1`로 센다.
+- 8주가 지나도 `ENTER` 신호가 8개 미만이면 페이퍼 기간을 주 단위로 연장한다. **16주**가 되는 시점에
+  전환 여부와 무관하게 전략을 재검토한다(레짐 임계값·유니버스·전략 폐기 포함).
+- `RISK_OFF` 기간에도 `EXIT`/`NO_DATA`/`Review` 신호는 계속 평가하며, 그 품질은 위반 0회 조건에 포함한다.
 
 하나라도 실패하면 `PAPER`를 유지하거나 해당 전략을 폐기한다. 기준 자체도 페이퍼 기간 전에
 문서로 고정해, 결과를 본 뒤 기준을 바꾸지 않는다.

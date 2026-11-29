@@ -1205,6 +1205,11 @@ git commit -m "feat: record human fills through API and admin CLI"
 
 ## Accepted Limits and Deferrals (final review, 2026-11-29)
 
+**Paper trading 규약 (설계 §11.1).** 게이트는 `RISK_ON` 주 8개로 센다. `RISK_OFF`로 ENTER가 억제된
+기간은 관측에서 제외하고, 16주가 되면 전환 여부와 무관하게 전략을 재검토한다. 측정 근거는
+`runs.stats.regime`(2026-11-29부터 기록)이다. 첫 실행(2026-11-29)은 BSC 체인 TVL 30일 -17.7%로
+`RISK_OFF`였고, 그래서 ENTER가 0건이었다 — 버그가 아니라 설계된 동작이다.
+
 Plan 1은 여기서 끝난다. 아래는 의도적으로 남긴 것이며, 다음 계획이 소유한다.
 
 - **모니터링 대상 풀**: 열린 포지션의 풀이 후보(top 10 / 유동성 하한)에서 빠져도 스냅샷을 계속 뜬다
