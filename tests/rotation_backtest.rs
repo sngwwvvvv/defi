@@ -146,6 +146,9 @@ async fn run_excludes_short_history_and_reports_the_holdout() {
     assert!(report.benchmark_kill || report.verdict == Verdict::Fail);
     let table = report.to_string();
     assert!(table.contains("days=425  warmup=30  train=300  holdout=95"));
+    assert!(table.contains("bench kill  PASS"));
+    assert!(table.contains("live gate   PASS"));
+    assert!(table.contains("verdict     PASS  (requires both)"));
     assert!(table.contains("excluded   short"));
 }
 

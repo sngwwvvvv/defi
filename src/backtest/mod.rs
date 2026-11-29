@@ -61,7 +61,7 @@ pub struct Report {
     pub holdout: SegmentReport,
     /// §6.5 kill criterion: the holdout beats the benchmark after costs.
     pub benchmark_kill: bool,
-    /// Combined gate: enchmark_kill and the §11.1 holdout drawdown limit.
+    /// Combined gate: benchmark_kill and the §11.1 holdout drawdown limit.
     pub verdict: Verdict,
     pub excluded: Vec<String>,
     pub warnings: Vec<String>,
