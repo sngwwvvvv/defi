@@ -1202,6 +1202,22 @@ git commit -m "feat: record human fills through API and admin CLI"
 - **Spec coverage (Plan 1):** decimals fix(T1), mode/config(T2), schema(T3), signals(T4), positions/NAV(T5), API/auth/health(T6), read API/brief(T7), LP rules(T8), collector(T9), cron(T10), fill admin(T11). LP 알림/회전/Hermes/배포는 Plan 2-4에 명시.
 - **Step scan:** 각 단계는 테스트 작성 → 실패 확인 → 최소 구현 → 통과 확인 → 커밋으로 끝난다. 구현 본문은 시그니처와 규칙만 적고, 알고리즘(IL 정규화, fee APR)은 식으로 고정했다.
 - **Type consistency:** `Mode`, `Strategy`, `Action`, `SignalStatus`, `LpDecision`, `Position`, `Nav` 이름을 Task 2-11에서 동일하게 쓴다. `DexPair.base_decimals`/`quote_decimals`는 T1에서만 추가한다.
+
+## Accepted Limits and Deferrals (final review, 2026-11-29)
+
+Plan 1은 여기서 끝난다. 아래는 의도적으로 남긴 것이며, 다음 계획이 소유한다.
+
+- **모니터링 대상 풀**: 열린 포지션의 풀이 후보(top 10 / 유동성 하한)에서 빠져도 스냅샷을 계속 뜬다
+  (`run`이 후보 ∪ 보유 풀을 수집). 벤더 목록에서 풀이 사라진 경우에만 `NO_DATA`로 강등되며, 이때 `NO_DATA`는
+  "사람이 직접 확인" 액션이라는 계약을 Plan 3 브리핑이 따른다.
+- **24시간 미기록 ENTER → `ignored` + 경고** (설계 §5.2): Plan 3(Discord/브리핑)에 배정. 현재 미구현.
+- **신호 만료 sweep** (`expires_at`, `expired`, 설계 §11): Plan 3. 현재 모든 신호는 `expires_at = NULL`.
+- **포트폴리오 한도와 `override` 이벤트** (설계 §7.6): Plan 3. "하루 상위 3개"는 "동시 3개" 한도가 아니다.
+- **스테이블 디페그 가드** (설계 §7.2, >1%): Plan 2(LP 유니버스 정교화).
+- **`GET /v1/signals` 모드 필터**: LIVE 전환 전(Plan 3)에 필요.
+- **`Idempotency-Key` 헤더** (설계 §10.5): `positions.signal_id` 부분 unique 인덱스로 대체한다. Hermes를 붙일 때
+  이 계약 차이를 명시한다.
+
 - **Review Focus tests:** decimals(T1), stale(T8/T10), unfilled(T10/T11), duplicate fill(T5/T11), NAV/OFF(T7/T10)에 각각 테스트가 있다.
 - **Proportion:** 구현 본문 대신 테스트 이름·단언·시그니처를 적었다. Task 8의 규칙 순서와 Task 10의 잡 순서는 구현자가 결정할 수 없으므로 명시했다.
 
