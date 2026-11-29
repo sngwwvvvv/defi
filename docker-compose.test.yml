@@ -1,0 +1,12 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: defi_test
+    ports:
+      - "55432:5432"
+    volumes:
+      - defi_test_pg:/var/lib/postgresql/data
+volumes:
+  defi_test_pg:

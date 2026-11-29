@@ -97,6 +97,12 @@ pub enum Error {
     #[error("configuration: {0}")]
     Config(String),
 
+    #[error("database: {0}")]
+    Database(String),
+
+    #[error("conflict: {0}")]
+    Conflict(String),
+
     #[error("usage: {0}")]
     Usage(String),
 

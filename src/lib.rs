@@ -11,6 +11,8 @@ pub mod plot;
 pub mod providers;
 pub mod ratelimit;
 pub mod signals;
+#[cfg(feature = "server")]
+pub mod store;
 pub mod types;
 
 #[cfg(test)]
