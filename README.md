@@ -33,7 +33,7 @@ cargo build --release --features plot
 | `DEFI_TIMEOUT_SECS` | Per-request timeout in seconds (default: 30) |
 | `DATABASE_URL` | PostgreSQL connection string for `defi-api`, `defi-cron`, and integration tests |
 | `DEFI_API_TOKEN` | Bearer token the API requires and `defi-admin` sends |
-| `DEFI_API_URL` | Advisory API base URL for `defi-admin` (default: `http://127.0.0.1:3000`) |
+| `DEFI_API_URL` | Advisory API base URL for `defi-admin` (required) |
 | `DEFI_MODE` | Execution mode: `OFF`, `PAPER` (default), or `LIVE` |
 
 Alchemy keys are **per app, not per chain**: one app (and one key) can cover

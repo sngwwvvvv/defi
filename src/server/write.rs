@@ -171,13 +171,23 @@ pub async fn void(
     ))
 }
 
-/// Mark a signal as ignored.
+/// Mark a signal as ignored, but never overwrite one that already ran.
 pub async fn skip(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Signal>, ApiError> {
     let id = parse_id("signal", &id)?;
-    signals::get(&state.db, id).await?;
+    let signal = signals::get(&state.db, id).await?;
+    if !matches!(
+        signal.status,
+        SignalStatus::Proposed | SignalStatus::Acknowledged
+    ) {
+        return Err(Error::Conflict(format!(
+            "signal {id} is {} and cannot be skipped; only proposed or acknowledged signals can be skipped",
+            signal.status.as_str()
+        ))
+        .into());
+    }
     signals::set_status(&state.db, id, SignalStatus::Ignored).await?;
     Ok(Json(signals::get(&state.db, id).await?))
 }

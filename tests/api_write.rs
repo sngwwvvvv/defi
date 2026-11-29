@@ -206,7 +206,7 @@ async fn close_computes_pnl() {
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
-async fn skip_marks_signal_ignored() {
+async fn skip_proposed_signal_marks_ignored() {
     let _guard = DB_LOCK.lock().await;
     let db = test_db().await;
     let signal = insert_signal(&db, "skip", Mode::Paper).await;
@@ -219,6 +219,31 @@ async fn skip_marks_signal_ignored() {
     assert_eq!(
         signals::get(&db, signal).await.unwrap().status,
         SignalStatus::Ignored
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn skip_filled_signal_is_conflict() {
+    let _guard = DB_LOCK.lock().await;
+    let db = test_db().await;
+    let signal = insert_signal(&db, "skip-filled", Mode::Paper).await;
+    let napp = app(db.clone(), Mode::Paper);
+
+    let (status, _) = post(
+        &napp,
+        "/v1/positions",
+        json!({ "signal_id": signal, "size_usd": 500.0, "entry_ratio": 0.8 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = post(&napp, &format!("/v1/signals/{signal}/skip"), json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].is_string());
+    assert_eq!(
+        signals::get(&db, signal).await.unwrap().status,
+        SignalStatus::Filled
     );
 }
 
