@@ -1,2 +1,4 @@
-dist
+﻿dist
 defi.egg-info
+target/
+.superpowers/

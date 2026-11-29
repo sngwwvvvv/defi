@@ -1,0 +1,43 @@
+[package]
+name = "defi"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.100"
+description = "Type-safe DeFi analytics: TVL, prices, impermanent loss, and BSC DEX data"
+license = "MIT"
+
+[lib]
+name = "defi"
+path = "src/lib.rs"
+
+[[bin]]
+name = "defi"
+path = "src/bin/defi.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:tracing-subscriber"]
+plot = ["dep:plotters"]
+
+[dependencies]
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls", "gzip"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+thiserror = "=2.0.21"
+chrono = { version = "=0.4.45", features = ["serde"] }
+tracing = "=0.1.44"
+clap = { version = "=4.6.10", features = ["derive"], optional = true }
+tracing-subscriber = { version = "=0.3.23", optional = true }
+plotters = { version = "=0.3.7", optional = true }
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["test-util"] }
+wiremock = "=0.6.5"
+tempfile = "=3.27.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
