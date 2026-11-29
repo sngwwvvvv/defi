@@ -51,7 +51,7 @@ create table signals (
     invalidation jsonb,
     thresholds_version text,
     code_version text,
-    mode text not null check (mode in ('PAPER', 'LIVE')),
+    mode text not null check (mode in ('OFF', 'PAPER', 'LIVE')),
     created_at timestamptz,
     expires_at timestamptz,
     status text check (status in (
