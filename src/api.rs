@@ -197,9 +197,18 @@ impl Defi {
         alchemy::historical_range(&self.http, &self.base.alchemy, key, &target, start, end).await
     }
 
+    pub async fn curated_tokens(&self) -> Result<Vec<TokenRef>, Error> {
+        pancakeswap::curated_tokens(&self.http, &self.base.pancakeswap_tokens).await
+    }
+
     pub async fn resolve_token(&self, query: &TokenQuery) -> Result<TokenRef, Error> {
-        let tokens = pancakeswap::curated_tokens(&self.http, &self.base.pancakeswap_tokens).await?;
-        pancakeswap::resolve(&tokens, query)
+        pancakeswap::resolve(&self.curated_tokens().await?, query)
+    }
+
+    /// BSC RPC access for server jobs; vendor calls never start here.
+    #[cfg(feature = "server")]
+    pub(crate) fn bsc_rpc(&self) -> (&HttpClient, &[String]) {
+        (&self.http, &self.base.bsc_rpcs)
     }
 
     pub async fn dex_tokens(&self, filter: &DexFilter, all: bool) -> Result<Vec<DexToken>, Error> {

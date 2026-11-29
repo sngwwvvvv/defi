@@ -5,6 +5,8 @@ pub mod cache;
 pub mod config;
 pub mod error;
 pub mod http;
+#[cfg(feature = "server")]
+pub mod jobs;
 pub mod math;
 #[cfg(feature = "plot")]
 pub mod plot;

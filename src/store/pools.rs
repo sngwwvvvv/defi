@@ -15,9 +15,13 @@ pub struct PoolSnapshot {
     pub pool_address: String,
     pub taken_at: DateTime<Utc>,
     pub block_number: Option<i64>,
+    /// Base reserve, aligned to base/quote rather than the factory's token0.
     pub reserve0: String,
+    /// Quote reserve.
     pub reserve1: String,
+    /// Base token decimals.
     pub decimals0: i32,
+    /// Quote token decimals.
     pub decimals1: i32,
     pub price_ratio: f64,
     pub liquidity_usd: f64,
