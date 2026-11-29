@@ -2,7 +2,8 @@
 
 use serde::Serialize;
 
-use crate::types::{Pct, Ratio};
+use crate::error::Error;
+use crate::types::{Address, Pct, Ratio};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Strategy {
@@ -74,12 +75,134 @@ pub fn compare(input: &CompareInput) -> CompareResult {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct SurfaceInput {
+    pub value_usd: f64,
+    pub base: Address,
+    pub quote: Address,
+    pub base_pct: Pct,
+    pub quote_pct: Pct,
+    pub steps: usize,
+    pub max_pct: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SurfacePoint {
+    pub price_base_usd: f64,
+    pub price_quote_usd: f64,
+    pub ratio: Ratio,
+    pub il: Pct,
+    pub lp_value_usd: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SurfaceResult {
+    pub il: Pct,
+    pub value_final_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Surface {
+    pub initial: SurfacePoint,
+    pub grid: Vec<SurfacePoint>,
+    pub point: SurfaceResult,
+}
+
+/// Builds the IL/LP-value surface over absolute prices from 1% to `max_pct`
+/// of spot, plus a single evaluated point at `base_pct`/`quote_pct`.
+pub fn iloss_surface(
+    input: &SurfaceInput,
+    spot_base_usd: f64,
+    spot_quote_usd: f64,
+) -> Result<Surface, Error> {
+    if input.steps == 0 || input.max_pct == 0 {
+        return Err(Error::Config(
+            "surface: steps and max_pct must be greater than zero".to_string(),
+        ));
+    }
+    if !(spot_base_usd > 0.0) || !(spot_quote_usd > 0.0) {
+        return Err(Error::Config(
+            "surface: spot prices must be positive".to_string(),
+        ));
+    }
+    if !(input.value_usd > 0.0) {
+        return Err(Error::Config(
+            "surface: value_usd must be positive".to_string(),
+        ));
+    }
+
+    let q_base = (input.value_usd / 2.0) / spot_base_usd;
+    let q_quote = (input.value_usd / 2.0) / spot_quote_usd;
+
+    let evaluate = |price_base_usd: f64, price_quote_usd: f64| -> Result<SurfacePoint, Error> {
+        let ratio = Ratio::new(
+            (price_base_usd / spot_base_usd) / (price_quote_usd / spot_quote_usd),
+        )?;
+        let il = impermanent_loss(ratio);
+        let hold_value = price_base_usd * q_base + price_quote_usd * q_quote;
+        Ok(SurfacePoint {
+            price_base_usd,
+            price_quote_usd,
+            ratio,
+            il,
+            lp_value_usd: hold_value * (1.0 + il.get() / 100.0),
+        })
+    };
+
+    let initial = evaluate(spot_base_usd, spot_quote_usd)?;
+
+    let steps = input.steps;
+    let scale = f64::from(input.max_pct) / 100.0;
+    let mut grid = Vec::with_capacity(steps * steps);
+    for i in 1..=steps {
+        let base_multiplier = scale * i as f64 / steps as f64;
+        for j in 1..=steps {
+            let quote_multiplier = scale * j as f64 / steps as f64;
+            grid.push(evaluate(
+                spot_base_usd * base_multiplier,
+                spot_quote_usd * quote_multiplier,
+            )?);
+        }
+    }
+
+    let point_price_base = spot_base_usd * (1.0 + input.base_pct.get() / 100.0);
+    let point_price_quote = spot_quote_usd * (1.0 + input.quote_pct.get() / 100.0);
+    let point = evaluate(point_price_base, point_price_quote)?;
+
+    Ok(Surface {
+        initial,
+        grid,
+        point: SurfaceResult {
+            il: point.il,
+            value_final_usd: point.lp_value_usd,
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::Error;
+    use crate::types::Address;
 
     fn ratio(v: f64) -> Ratio {
         Ratio::new(v).unwrap()
+    }
+
+    fn input(steps: usize, max_pct: u32) -> SurfaceInput {
+        SurfaceInput {
+            value_usd: 1000.0,
+            base: Address::zero(),
+            quote: Address::zero(),
+            base_pct: Pct::from_percent(50.0),
+            quote_pct: Pct::from_percent(-25.0),
+            steps,
+            max_pct,
+        }
+    }
+
+    fn surface(steps: usize, max_pct: u32) -> Result<Surface, Error> {
+        iloss_surface(&input(steps, max_pct), 2.0, 1.0)
     }
 
     #[test]
@@ -132,5 +255,59 @@ mod tests {
         });
         assert_eq!(result.farm.to_string(), "100.00%");
         assert_eq!(result.best, Strategy::Farm);
+    }
+
+    #[test]
+    fn grid_has_steps_squared_points() {
+        let s = surface(10, 300).unwrap();
+        assert_eq!(s.grid.len(), 100);
+    }
+
+    #[test]
+    fn point_uses_requested_percentages() {
+        let s = surface(10, 300).unwrap();
+        assert!((s.point.value_final_usd - 1060.6602).abs() < 0.01);
+        assert!((s.point.il.get() - (-5.7191)).abs() < 0.001);
+    }
+
+    #[test]
+    fn initial_point_is_the_invested_value() {
+        let s = surface(10, 300).unwrap();
+        assert_eq!(s.initial.price_base_usd, 2.0);
+        assert_eq!(s.initial.price_quote_usd, 1.0);
+        assert!((s.initial.lp_value_usd - 1000.0).abs() < 1e-9);
+        assert_eq!(s.initial.il.to_string(), "0.00%");
+    }
+
+    #[test]
+    fn zero_steps_is_a_config_error() {
+        assert!(matches!(surface(0, 300), Err(Error::Config(_))));
+        assert!(matches!(surface(10, 0), Err(Error::Config(_))));
+    }
+
+    #[test]
+    fn non_positive_spots_or_value_are_config_errors() {
+        assert!(matches!(
+            iloss_surface(&input(10, 300), 0.0, 1.0),
+            Err(Error::Config(_))
+        ));
+        let mut bad = input(10, 300);
+        bad.value_usd = 0.0;
+        assert!(matches!(
+            iloss_surface(&bad, 2.0, 1.0),
+            Err(Error::Config(_))
+        ));
+    }
+
+    #[test]
+    fn lp_value_equals_hold_value_times_il_factor() {
+        let s = surface(10, 300).unwrap();
+        let q_base = 500.0 / 2.0;
+        let q_quote = 500.0 / 1.0;
+        for p in &s.grid {
+            let hold = p.price_base_usd * q_base + p.price_quote_usd * q_quote;
+            let expected = hold * (1.0 + p.il.get() / 100.0);
+            assert!((p.lp_value_usd - expected).abs() < 1e-6);
+        }
     }
 }
