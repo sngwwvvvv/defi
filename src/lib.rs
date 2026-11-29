@@ -10,6 +10,8 @@ pub mod math;
 pub mod plot;
 pub mod providers;
 pub mod ratelimit;
+#[cfg(feature = "server")]
+pub mod server;
 pub mod signals;
 #[cfg(feature = "server")]
 pub mod store;

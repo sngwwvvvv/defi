@@ -22,6 +22,22 @@ fn app_config_requires_database_url_and_token() {
 }
 
 #[test]
+fn app_config_debug_redacts_the_api_token() {
+    let map = HashMap::from([
+        ("DATABASE_URL".to_string(), "postgres://x".to_string()),
+        (
+            "DEFI_API_TOKEN".to_string(),
+            "super-secret-token".to_string(),
+        ),
+    ]);
+    let cfg = AppConfig::from_map(&map).unwrap();
+    let debug = format!("{cfg:?}");
+    assert!(!debug.contains("super-secret-token"));
+    assert!(debug.contains("***"));
+    assert!(debug.contains("postgres://x"));
+}
+
+#[test]
 fn mode_parses_three_states_case_insensitively() {
     for (raw, expected) in [
         ("off", Mode::Off),

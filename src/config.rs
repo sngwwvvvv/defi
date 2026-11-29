@@ -12,7 +12,7 @@ use crate::ratelimit::Limits;
 use crate::signals::Mode;
 
 /// Server configuration read from the environment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AppConfig {
     pub database_url: String,
     pub api_token: String,
@@ -21,6 +21,20 @@ pub struct AppConfig {
     pub discord_webhook_url: Option<String>,
     pub defi_api_url: String,
     pub thresholds_path: PathBuf,
+}
+
+impl std::fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppConfig")
+            .field("database_url", &self.database_url)
+            .field("api_token", &"***")
+            .field("mode", &self.mode)
+            .field("port", &self.port)
+            .field("discord_webhook_url", &self.discord_webhook_url)
+            .field("defi_api_url", &self.defi_api_url)
+            .field("thresholds_path", &self.thresholds_path)
+            .finish()
+    }
 }
 
 impl AppConfig {

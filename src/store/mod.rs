@@ -9,6 +9,7 @@ pub mod positions;
 pub mod signals;
 
 /// PostgreSQL connection pool used by the server and its jobs.
+#[derive(Clone)]
 pub struct Db {
     pool: PgPool,
 }
