@@ -34,6 +34,8 @@
 - matplotlib 3D 서피스 재현 없음. 3D 데이터는 그리드로 반환하고 2D 히트맵 PNG를 선택 제공.
 - 자체 인덱서/DB 없음. 벤더 응답을 그때그때 정규화한다.
 - 데이터를 저장소나 크레이트에 번들하지 않는다(라이선스, §9).
+- **V3/stable 풀 페어 조회 없음.** V2만 정확히 계산하고, V3는 tick 순회가 필요해 별도 프로젝트다.
+- **자동 벤더 폴백 없음.** 요청 단위로 벤더를 고르고, 한 응답에 두 벤더를 섞지 않는다.
 
 **안티골** (기술적으로 동작해도 실패로 간주)
 - 심볼만으로 토큰을 찾아 조용히 첫 매치를 반환하는 동작. BSC에서 이건 rug vector다.
@@ -47,21 +49,22 @@
 
 ### 3.1 확정된 무료 벤더
 
-| 기능 | 1순위 | 무료 한도 | 폴백 | 키 |
+| 기능 | v1 구현 벤더 | 무료 한도 | 미구현 대체 후보 | 키 |
 |---|---|---|---|---|
 | 프로토콜 목록/TVL | DefiLlama `GET /protocols` | 수치 미공개(40연속 200 확인), `Cache-Control: max-age=300` | 없음 | 불필요 |
 | 프로토콜 상세+TVL | DefiLlama `GET /protocol/{slug}` | 동일, 히스토리 전체(2017~), 일 단위 | 없음 | 불필요 |
 | 체인/전체 TVL | DefiLlama `GET /v2/historicalChainTvl[/{chain}]` | 동일 | 없음 | 불필요 |
-| 시세(다중 통화) | CoinGecko `simple/price` | **5 req/min**, 365일 히스토리 (`docs.coingecko.com/docs/keyless-public-api`) | CoinPaprika `tickers` (20k/월, 10 rps) | 불필요 |
-| 코인 목록/ID | CoinGecko `coins/list` (21,188개, 1콜) | 5/min | CoinPaprika `coins` (62k, 상위 2,000만 시세) | 불필요 |
-| 거래소 마켓 | CoinGecko `coins/{id}/tickers` | 5/min | CoinPaprika `coins/{id}/markets` (spread 없음) | 불필요 |
+| 시세(다중 통화) | CoinGecko `simple/price` | **5 req/min**, 365일 히스토리 (`docs.coingecko.com/docs/keyless-public-api`) | CoinPaprika `tickers`, CMC 키리스 | 불필요 |
+| 코인 목록/ID/플랫폼 | CoinGecko `coins/list?include_platform=true` (3.85MB, 21,188개, 1콜) | 5/min | CoinPaprika `coins` | 불필요 |
+| 거래소 마켓 | CoinGecko `coins/{id}/tickers` | 5/min | CoinPaprika `coins/{id}/markets` | 불필요 |
 | 히스토리 ≤365일 | CoinGecko `market_chart?days=365` | 365일 하드캡 | CoinPaprika 1y | 불필요 |
-| **히스토리 >365일** | **Alchemy Prices** `POST /prices/v1/{key}/tokens/historical` | 30M CU/월, 15 rps, 366일/요청, 2014~ | 없음(키 필수) | **무료 키 필수** |
-| DEX 토큰 벌크 | DexPaprika `networks/bsc/tokens/search` | 키리스 15/min·1페이지 / 무료키 30/min·100k크레딧/30일 (`docs.dexpaprika.com/knowledge-base/rate-limits.md`) | PancakeSwap 큐레이티드 995 + `wallet-api` 가격 | 벌크 페이징은 무료 키 |
+| **히스토리 >365일** | **Alchemy Prices** `POST /prices/v1/{key}/tokens/historical` | 30M CU/월, 15 rps, 366일/요청, 2014~ | Binance vision klines(가격만) | **무료 키 필수** |
+| DEX 토큰 벌크 | DexPaprika `networks/bsc/tokens/search` | 키리스 15/min·1페이지 / 무료키 30/min·100k크레딧/30일 (`docs.dexpaprika.com/knowledge-base/rate-limits.md`) | Pancake 큐레이티드/GeckoTerminal | 벌크 페이징은 무료 키 |
 | DEX 풀 벌크 | DexPaprika `networks/bsc/pools/search?dex_name=pancakeswap_v2` | v2 19,390풀 ≈ 194페이지 | GeckoTerminal(네트워크당 200풀 한계) | 무료 키 |
 | 토큰 단건 | DexPaprika `networks/bsc/tokens/{addr}` | 15/min | DexScreener `tokens/v1/bsc/{addr}` | 불필요 |
-| 페어 단건 | **온체인** `factory.getPair` + `pair.getReserves` (BSC 공개 RPC) | publicnode 배치 100콜/258ms, ~1,500콜/15초 후 429 | DexScreener `token-pairs` → quote 필터 | 불필요 |
-| IL 시뮬 가격 | DefiLlama `coins.llama.fi/prices/current/bsc:{a},bsc:{b}` | 50키/1콜, `price`+`timestamp`+`confidence` | Pancake `wallet-api/v1/prices/list` | 불필요 |
+| 토큰 심볼 해석 | PancakeSwap 큐레이티드 `pancakeswap-extended.json` (995개) | 키리스, 정적 파일 | 없음 | 불필요 |
+| 토큰 USD/BNB 가격 | DefiLlama `coins.llama.fi/prices/current` | 50키/1콜, `price`+`timestamp`+`confidence` | Pancake `wallet-api/v1/prices/list`(GET 200 확인) | 불필요 |
+| 페어 단건 (V2) | **온체인** `factory.getPair` + `pair.getReserves` (BSC 공개 RPC) | publicnode 배치 100콜/258ms, ~1,500콜/15초 후 429 | 없음 | 불필요 |
 
 **Alchemy 키 범위**: 키는 **앱 단위**이며 체인별로 발급하지 않는다. 앱 생성 시 지원 체인을 복수 선택하고, RPC는 `{chain}.g.alchemy.com/v2/{key}`처럼 호스트만 체인별로 다르다. Prices API는 단일 호스트 `api.g.alchemy.com/prices/v1/{key}`이고 `symbol` 기반 요청에는 `network` 파라미터가 없으므로 **키 하나로 Ethereum/Base 등을 모두 커버**한다. 주소 기반 조회만 `network`가 필요하며 요청당 최대 3개 네트워크·25개 주소다. 무료 플랜은 앱 5개. (https://www.alchemy.com/docs/create-an-api-key, https://www.alchemy.com/docs/reference/pricing-plans)
 
@@ -71,6 +74,8 @@
 - The Graph: 호스티드 서비스 종료, 게이트웨이는 키 필수(무료 100k 쿼리/월). PancakeSwap v2 BSC 서브그래프는 프록시에서 404. v3 BSC USD 필드는 사용 불가.
 - Dune(무료 플랜 API 없음), Covalent/GoldRush(14일 트라이얼), Moralis(무료 플랜 없음), Bitquery(7일 트라이얼), BscScan/Etherscan V2(chain 56 유료), CoinCap(키 필수, 500크레딧/월), Messari(도메인 사망), CryptoCompare(무료 종료), CoinCodex(CC BY-NC, 상업 불가), Coinranking(키리스 1y·가격만).
 - CoinMarketCap 키리스: 동작하지만 12개월 캡이고 symbol 기반이라 ID 매핑이 필요. **1차 구현에서 제외**, 폴백 후보로만 기록.
+
+**v1 벤더 범위 확정**: 구현은 위 표의 6개(DefiLlama, CoinGecko, Alchemy, DexPaprika, PancakeSwap 큐레이티드 목록, BSC 공개 RPC)로 고정한다. 자동 폴백은 두지 않는다. CoinPaprika/CoinMarketCap/Binance/DexScreener/GeckoTerminal은 README에 "미구현 대체 후보"로만 남긴다. 이유: 폴백마다 id 체계(`btc-bitcoin` vs `bitcoin`)와 매핑 캐시가 필요해지고, "한 계산 한 벤더" 안티골을 지킬 수 없다.
 
 ### 3.3 데이터 품질 제약 (설계에 직접 반영)
 
@@ -90,14 +95,16 @@
 | 접근법 | 내용 | 장점 | 단점 |
 |---|---|---|---|
 | A. 얇은 직결 포트 | 벤더별 모듈에 1순위를 하드코딩 | 코드 최소, 가장 빠름 | 재시도·한도·캐시가 모듈마다 복붙, 벤더 사망 시 호출부 수정 |
-| **B. 공통 계층 + 제한적 추상화 (선택)** | 단일 `HttpClient`(타임아웃/재시도/레이트리밋/캐시) + 실제 대체가 필요한 두 곳만 trait | 실패 모드를 한 곳에서 제거, 코드 +30% | 추상화가 조금 늘어남 |
+| **B. 공통 계층 + 제한적 추상화 (선택)** | 단일 `HttpClient`(타임아웃/재시도/레이트리밋/캐시) + 실제 대체가 필요한 한 곳만 trait | 실패 모드를 한 곳에서 제거, 코드 +30% | 추상화가 조금 늘어남 |
 | C. 전면 trait 추상화 | 모든 벤더를 trait + 런타임 선택 + 플러그인 | 최대 유연성 | 코드 2배, 지금 필요 없는 유연성 |
 
-**선택: B.** 포팅의 실패 원인이 "벤더 의존 + 에러 처리 부재"였으므로, 공통 계층 하나로 그 두 가지를 강제하는 것이 가장 적은 코드로 문제를 없앤다. trait은 **장기 히스토리**와 **DEX 조회**에만 둔다(둘 다 실제로 대체 경로가 검증됨).
+**선택: B.** 포팅의 실패 원인이 "벤더 의존 + 에러 처리 부재"였으므로, 공통 계층 하나로 그 두 가지를 강제하는 것이 가장 적은 코드로 문제를 없앤다. trait은 **장기 히스토리 한 곳에만** 둔다(같은 요청을 두 벤더가 수행할 수 있는 유일한 지점). DEX 조회는 벤더별 함수가 서로 대체 관계가 아니므로 trait 없이 구체 모듈로 둔다.
 
 ### 사용자 결정
 - 산출물: **Rust 크레이트 + CLI** (Python 바인딩 없음).
 - 365일 초과 히스토리: **Alchemy 무료 키 필수**. 키가 없으면 명확한 설정 오류를 반환하고 가입 URL을 안내한다.
+- v1 벤더 범위: **6개로 축소**. 폴백 벤더는 구현하지 않고 문서화만.
+- V3/stable 풀: **이번 범위 제외**. V2만 정확히 지원하고, V3 정식 구현(tick 순회)은 별도 프로젝트로 기록.
 
 ### 필자의 결정 (수정 가능)
 - 저장소 최상위에 Rust 크레이트를 두고, 파이썬 구현은 `legacy/python/`으로 `git mv`(히스토리 보존). README는 Rust 기준으로 재작성.
@@ -128,12 +135,10 @@ src/
   providers/
     mod.rs
     llama.rs               # protocols, protocol, chain_tvl, legacy_charts, prices
-    coingecko.rs           # price, coin_ids, coin_markets, markets, history
-    coinpaprika.rs         # price, coins, markets, history (폴백)
+    coingecko.rs           # price, coin_ids, coin_markets, markets, history(≤365d)
     alchemy.rs             # long history (키 필수)
-    dexpaprika.rs           # tokens, pools, token, pool
-    dexscreener.rs         # token pairs (폴백)
-    pancakeswap.rs         # 큐레이티드 토큰 목록 + wallet-api 가격
+    dexpaprika.rs          # tokens, pools, token, pool
+    pancakeswap.rs         # 큐레이티드 토큰 목록(심볼 해석)
     bsc_rpc.rs             # getPair, getReserves, batch
   plot.rs                  # feature = "plot"
 src/bin/defi.rs            # clap CLI
@@ -164,16 +169,16 @@ docs/superpowers/specs/
 | `getProtocols()` | `Defi::protocols() -> Vec<Protocol>` | DefiLlama | name 인덱스 DataFrame 대신 정렬 옵션 |
 | `getProtocol(name)` | `Defi::protocol(slug) -> ProtocolDetail` | DefiLlama | `tvl: TimeSeries`, `meta: ProtocolMeta` |
 | `getChart()` | `Defi::chain_tvl(None) -> TimeSeries` | DefiLlama v2 | **기본값 변경**, `legacy_charts()` 별도 제공 |
-| `geckoPrice(tokens, quote)` | `Defi::price(&[CoinId], &[Currency]) -> Vec<Quote>` | CoinGecko → CoinPaprika | 벤더 혼용 금지 |
-| `geckoList(page, per_page)` | `Defi::coin_markets(page, per_page) -> Vec<CoinMarket>` | CoinGecko → CoinPaprika | |
-| `getGeckoIDs()` | `Defi::coin_ids() -> Vec<CoinId>` | CoinGecko `/coins/list` | **1콜로 축소** |
-| `geckoMarkets(ticker)` | `Defi::exchange_markets(&CoinId) -> Vec<MarketRow>` | CoinGecko → CoinPaprika | `spread: Option<f64>` |
-| `geckoHistorical(ticker, vs, days)` | `Defi::history(&HistoryRequest) -> TimeSeries` | ≤365: CoinGecko / Long: Alchemy | Long은 `ALCHEMY_API_KEY` 필요 |
-| `pcsSummary()` + `pcsTokens()` | `Defi::dex_tokens(&DexFilter) -> Vec<DexToken>` | DexPaprika → Pancake curated | `summary`는 중복이라 하나로 통합 |
-| `pcsPairs()` | `Defi::dex_pools(&PoolFilter) -> Vec<DexPool>` | DexPaprika → GeckoTerminal | `base_volume`은 근사 또는 생략 |
-| `pcsTokenInfo(sym_or_addr)` | `Defi::resolve_token(&TokenQuery) -> TokenRef` + `Defi::dex_token(&Address)` | Pancake curated → DexPaprika → DexScreener | 심볼 중복은 에러 |
-| `pcsPairInfo(base, quote)` | `Defi::dex_pair(&Address, &Address) -> DexPair` | 온체인 V2 → DexScreener | V3/stable은 명시적 미지원 에러 |
-| `iloss_simulate(...)` | `math::iloss_surface(&SurfaceInput) -> Surface` | DefiLlama prices | 90k행 → 해석적 그리드 |
+| `geckoPrice(tokens, quote)` | `Defi::price(&[CoinId], &[Currency]) -> Vec<Quote>` | CoinGecko | 단일 벤더, 응답에 `provider` 표기 |
+| `geckoList(page, per_page)` | `Defi::coin_markets(page, per_page) -> Vec<CoinMarket>` | CoinGecko | |
+| `getGeckoIDs()` | `Defi::coin_ids() -> Vec<CoinId>` | CoinGecko `/coins/list?include_platform=true` | **1콜로 축소**, 심볼·플랫폼 맵도 여기서 파생 |
+| `geckoMarkets(ticker)` | `Defi::exchange_markets(&CoinId) -> Vec<MarketRow>` | CoinGecko | `spread: Option<f64>` |
+| `geckoHistorical(ticker, vs, days)` | `Defi::history(&HistoryRequest) -> TimeSeries` | ≤365: CoinGecko / Long: Alchemy | Long은 `ALCHEMY_API_KEY` 필요, §6.2 규칙 |
+| `pcsSummary()` + `pcsTokens()` | `Defi::dex_tokens(&DexFilter) -> Vec<DexToken>` | DexPaprika | `summary`는 중복이라 하나로 통합 |
+| `pcsPairs()` | `Defi::dex_pools(&PoolFilter) -> Vec<DexPool>` | DexPaprika | `base_volume`은 근사 또는 생략 |
+| `pcsTokenInfo(sym_or_addr)` | `Defi::resolve_token(&TokenQuery) -> TokenRef` + `Defi::dex_token(&Address)` | 심볼: Pancake 큐레이티드 / 주소: DexPaprika | 심볼 중복은 에러 |
+| `pcsPairInfo(base, quote)` | `Defi::dex_pair(&Address, &Address) -> DexPair` | 온체인 V2 전용 | V3/stable은 `UnsupportedPool { kind, pool_address }` |
+| `iloss_simulate(...)` | `math::iloss_surface(&SurfaceInput) -> Surface` | DefiLlama prices | 90k행 → 100×100 그리드, §7.1 |
 | `toFloatPartial(df)` | 삭제 | | serde가 대체 |
 | `farmSimulate(...)` | **제외** | | §10 |
 
@@ -185,6 +190,19 @@ docs/superpowers/specs/
    - 2개 이상 → `Error::AmbiguousSymbol { symbol, candidates }`. 절대 추측하지 않는다.
 3. `BNB` → `WBNB` 별칭 유지.
 4. `dex_pair`는 심볼 매칭을 하지 않는다. 주소 두 개로 `factory.getPair`를 호출한다(순서 무관).
+
+큐레이티드 목록은 `tokens.pancakeswap.finance/pancakeswap-extended.json`(995개, 키리스 정적 파일)이며 코인 목록 TTL(24h)로 캐시한다. USD/BNB 가격은 이 목록에 없으므로 DefiLlama `/prices/current`로 50개씩 조회한다.
+
+### 6.2 장기 히스토리(Alchemy) 해석 규칙
+
+`POST /prices/v1/{key}/tokens/historical`은 CoinGecko id를 모른다. `symbol` 또는 `network`+`address`만 받는다. 그래서:
+
+1. `/coins/list?include_platform=true`(24h 캐시)로 `CoinId` → `{symbol, platforms}`를 얻는다.
+2. `platforms`에 지원 네트워크가 있으면 **주소로 조회**한다(정확). 매핑: `ethereum`→`eth-mainnet`, `binance-smart-chain`→`bnb-mainnet`, `base`→`base-mainnet`. 실측: `bnb-mainnet` + CAKE 주소 → 200, `eth-mainnet` + 같은 주소 → 400 "Token not found".
+3. 없으면 **심볼로 조회**한다(실측: `BTC` → 200, `marketCap` 포함).
+4. 심볼이 같은 CoinId가 2개 이상이고 주소 후보도 없으면 `Error::AmbiguousSymbol`. `--symbol` 또는 `--network`+`--address`로 우회한다.
+5. Alchemy는 **USD 전용**이다. `vs != usd`면 `Error::UnsupportedCurrency { provider: "alchemy", requested }`.
+6. `interval`은 v1에서 `1d` 고정. Alchemy의 1d 최대 범위는 1년이므로 **366일 윈도우로 분할 요청**하고 UTC 날짜 기준으로 병합·중복 제거한다.
 
 ---
 
@@ -214,6 +232,41 @@ pub struct TokenRef { pub chain: Chain, pub address: Address, pub symbol: String
 - 공개 struct는 `#[non_exhaustive]`로 두어 벤더 필드 추가가 breaking change가 되지 않게 한다.
 - 열거형으로 표현 가능한 것은 문자열로 두지 않는다: `Strategy { BuyHold, Stake, Farm }`, `HistoryProvider { Auto, CoinGecko, Alchemy }`, `PoolKind { V2, V3, Stable }`.
 
+### 7.1 `Surface` (IL 시뮬레이션)
+
+```rust
+pub struct SurfaceInput {
+    pub value_usd: f64,
+    pub base: Address,
+    pub quote: Address,
+    pub base_pct: Pct,          // 점 평가용, 기본 0%
+    pub quote_pct: Pct,
+    pub steps: usize,           // 축당 스텝, 기본 100
+    pub max_pct: u32,           // 그리드 상한, 기본 300(%)
+}
+
+pub struct SurfacePoint {
+    pub price_base_usd: f64,
+    pub price_quote_usd: f64,
+    pub ratio: Ratio,
+    pub il: Pct,
+    pub lp_value_usd: f64,      // 보유가치 × (1 + il), 원본과 동일
+}
+
+pub struct SurfaceResult { pub il: Pct, pub value_final_usd: f64 }
+pub struct Surface {
+    pub initial: SurfacePoint,
+    pub grid: Vec<SurfacePoint>,   // steps², 기본 10,000점
+    pub point: SurfaceResult,      // base_pct/quote_pct 위치의 단일 평가
+}
+```
+
+- 그리드는 **스팟 대비 1~300%의 절대 가격** 두 축이다. 원본 300×300(90,000점)은 100×100으로 줄인다.
+- IL은 `ratio`만의 함수라 같은 비율 행끼리 값이 반복된다. 절대 가격 그리드가 의미를 갖는 이유는 `lp_value_usd` 때문이다. 이 점을 문서화한다.
+- `--base-pct/--quote-pct`는 그리드를 이동시키지 않고 `point`만 계산한다(원본의 `(value_f, iloss)` 반환에 해당).
+- CSV 컬럼: `price_base_usd, price_quote_usd, ratio, il_pct, lp_value_usd`.
+- `plot` 피처에서는 `il_pct`의 2D 히트맵 PNG만 제공한다(3D 와이어프레임 재현 없음).
+
 ---
 
 ## 8. HTTP 계층
@@ -226,11 +279,11 @@ pub struct TokenRef { pub chain: Chain, pub address: Address, pub symbol: String
 - 4xx(429 제외)는 재시도하지 않는다.
 
 ### 8.2 200-with-error 처리
-이 프로바이더들은 HTTP 200에 오류 본문을 준다. 반드시 타입 오류로 변환한다.
-- The Graph: `{"errors":[...]}`
-- CoinMarketCap: `{"status":{"error_code":...}}`
+이 프로바이더들은 HTTP 200에 오류 본문을 줄 수 있다. 반드시 타입 오류로 변환한다.
+- Alchemy: `{"error":{"message":"Token not found: ..."}}`
 - DexPaprika 429: `{"error":..., "retry_after": 49}`
 - DefiLlama 잘못된 slug: HTTP 400 + `{"error": ...}`
+- CoinGecko 429: `{"status":{"error_code":429,"error_message":...}}`
 
 ### 8.3 레이트리밋
 프로바이더별 rolling-window limiter를 `HttpClient`가 요청 전에 통과시킨다. 기본값:
@@ -238,12 +291,10 @@ pub struct TokenRef { pub chain: Chain, pub address: Address, pub symbol: String
 | provider | 기본 한도 | 근거 |
 |---|---|---|
 | coingecko | 5/min | 키리스 문서 |
-| coinpaprika | 600/min (10/s) | 문서 |
 | dexpaprika | 키 없으면 15/min, 키 있으면 30/min | 문서 |
-| geckoterminal | 10/min | 문서 |
+| alchemy | 900/min (15 rps) | 문서 |
 | llama | 300/min (보수적) | 미공개 |
-| dexscreener | 120/min (보수적) | 미공개 |
-| binance.vision | 6000 weight/min | 문서 |
+| pancakeswap_static | 30/min | 정적 파일, 보수적 |
 | bsc_rpc | 배치 100, 초당 5배치 | 실측 |
 
 `--rate-limit provider=N` 으로 덮어쓸 수 있게 한다. 한도는 하드코딩된 상수가 아니라 `Config`에 둔다.
@@ -254,6 +305,7 @@ pub struct TokenRef { pub chain: Chain, pub address: Address, pub symbol: String
 - TTL: 시세 60s, 마켓 5분, 코인목록/ID 24h, 히스토리 24h(UTC 00:35 이후 무효화), TVL 5분, DEX 벌크 10분.
 - 인메모리: 최대 256 엔트리, 초과 시 가장 오래된 것부터 제거.
 - 디스크: `--cache-dir`(기본 `%LOCALAPPDATA%\defi\cache`, XDG는 `$XDG_CACHE_HOME/defi`, 그 외 `~/.cache/defi`). `{fetched_at, body}` JSON, tempfile+rename 원자적 쓰기.
+- 디스크 정책: **5MB 초과 응답은 디스크에 저장하지 않는다**(메모리만). 따라서 `/protocols`(9.7MB)와 `/protocol/{slug}`(최대 73MB)는 디스크를 쓰지 않고, `/coins/list`(3.85MB)는 저장한다. 총량 상한 `--cache-max-mb`(기본 256MB)를 넘으면 mtime 기준 LRU로 제거하고, 시작 시 TTL 만료 파일을 정리한다.
 - `--no-cache`, `--refresh` 제공.
 - **디스크 캐시가 기본인 이유**: DexPaprika 무료 키는 30일 100k 크레딧이고 v2 전체 스냅샷 1회가 ~194크레딧이다. 캐시 없이는 일 1회 스냅샷도 한도에 근접한다.
 
@@ -290,8 +342,11 @@ pub enum Error {
     #[error("{provider} requires an API key; set {env_var} (get one: {signup_url})")]
     MissingApiKey { provider: &'static str, env_var: &'static str, signup_url: &'static str },
 
-    #[error("unsupported pool kind {kind:?} for pair lookup")]
-    UnsupportedPool { kind: PoolKind },
+    #[error("unsupported pool kind {kind:?} for pair lookup (pool: {pool_address:?})")]
+    UnsupportedPool { kind: PoolKind, pool_address: Option<Address> },
+
+    #[error("{provider} does not support {requested}; use {suggestion}")]
+    UnsupportedCurrency { provider: &'static str, requested: String, suggestion: &'static str },
 
     #[error("configuration: {0}")]
     Config(String),
@@ -332,11 +387,12 @@ defi protocols [--chain Ethereum] [--sort tvl] [--top 50]
 defi protocol <slug> [--legacy-charts]
 defi chain-tvl [--chain Ethereum] [--legacy-charts]
 
-defi price <id,id> --vs usd,eur [--provider coingecko|coinpaprika]
+defi price <id,id> --vs usd,eur
 defi coin-markets [--page 1] [--per-page 250]
 defi coin-ids
 defi markets <coin-id>
-defi history <coin-id> --days 365 [--provider auto|coingecko|alchemy]
+defi history <coin-id> --days 365 [--provider auto|coingecko|alchemy] \
+             [--symbol SYM | --network NET --address ADDR]
 
 defi dex-tokens [--dex pancakeswap_v2] [--limit 100] [--all]
 defi dex-pools  [--dex pancakeswap_v2] [--limit 100] [--all]
@@ -344,13 +400,17 @@ defi dex-token  <address-or-symbol>
 defi dex-pair   <base> <quote>
 
 defi iloss-surface --base <addr> --quote <addr> --value 1000 \
-                   --base-pct 50 --quote-pct -25 [--grid out.csv] [--png surface.png]
+                   --base-pct 50 --quote-pct -25 [--steps 100] \
+                   [--grid out.csv] [--png surface.png]
 ```
 
 공통: `--format json|csv`, `--no-cache`, `--refresh`, `--timeout 30`, `--verbose`, `--rate-limit <provider=N>`.
 - 기본 출력 JSON. `csv`는 시계열/목록에만 허용.
 - `--all`은 커서 페이징 전체 수집(DexPaprika 키 필요, 없으면 `MissingApiKey`).
 - `dex-tokens`/`dex-pools` 기본은 1페이지만(키리스 동작).
+- `history --days >365`에서 `vs != usd`면 종료 코드 1과 `UnsupportedCurrency`, 키가 없으면 종료 코드 3과 `MissingApiKey`.
+- `dex-pair`가 V3/stable이면 종료 코드 1과 `UnsupportedPool`(풀 주소 포함). V2만 지원.
+- `--symbol` / `--network`+`--address`는 장기 히스토리의 모호성 우회용이다.
 
 ---
 
@@ -389,11 +449,10 @@ defi iloss-surface --base <addr> --quote <addr> --value 1000 \
 
 **serde 픽스처 (2KB 이하, 형태만)**
 - llama: `/protocols` 1행, `/protocol/{slug}` tvl 3점, `/charts`(date 문자열), `/v2/historicalChainTvl`(date 숫자)
-- coingecko: `simple/price`, `coins/markets` 1행, `coins/{id}/tickers` 1행, `market_chart` 3점, `coins/list` 2행
-- alchemy: historical 3점
-- dexpaprika: tokens/search 1행 + `next_cursor`, pools/search 1행
-- dexscreener: tokens/v1 1쌍
-- pancakeswap: `wallet-api` 가격 2키
+- coingecko: `simple/price`, `coins/markets` 1행, `coins/{id}/tickers` 1행, `market_chart` 3점, `coins/list?include_platform=true` 2행(플랫폼 포함)
+- alchemy: historical 3점(`symbol` 응답), by-address 응답 1점
+- dexpaprika: tokens/search 1행 + `next_cursor`, pools/search 1행, tokens/{addr} 1행
+- pancakeswap: `pancakeswap-extended.json` 2행(중복 심볼 포함)
 - 데이터셋을 번들하지 않는다. 응답 **형태**만 담은 소량 샘플이며 README에 출처를 적는다.
 
 **HTTP 동작 (wiremock)**
@@ -404,7 +463,11 @@ defi iloss-surface --base <addr> --quote <addr> --value 1000 \
 - 타임아웃 → 재시도 후 `Http`.
 - 404 → `NotFound`(재시도 없음).
 - 심볼 중복 → `AmbiguousSymbol`에 후보 주소 포함.
-- 캐시 TTL 만료/`--refresh`/디스크 왕복.
+- `dex_pair`: `getPair` 0주소 + DexPaprika에 V3 풀 존재 → `UnsupportedPool { kind: V3, pool_address: Some(..) }`.
+- 장기 히스토리 해석: 플랫폼 주소 있음 → by-address 호출 / 없음 → by-symbol / 심볼 중복 → `AmbiguousSymbol`.
+- `vs=eur` + Alchemy → `UnsupportedCurrency`.
+- `iloss_surface`: `steps=10`이면 100점, `point`가 `base_pct/quote_pct`와 일치, IL ≤ 0.
+- 캐시 TTL 만료/`--refresh`/디스크 왕복/5MB 초과 응답은 디스크에 안 씀.
 - 레이트리미터: paused time에서 N회 호출이 예상 시간만큼 걸리는지.
 
 **라이브 (`#[ignore]`, 수동)**
@@ -417,8 +480,9 @@ defi iloss-surface --base <addr> --quote <addr> --value 1000 \
 - 코드: MIT 유지(원본 저작자 표기 보존).
 - **데이터는 저장소/크레이트에 포함하지 않는다.** DefiLlama 약관은 개인·비상업 라이선스이며 재배포와 상업적 이용을 제한한다(https://defillama.com/terms, 2025-06-24). 런타임에 호출해 호출자에게 돌려주는 것은 무료 API의 정상 소비 패턴이다.
 - README에 명시: "데이터는 각 벤더 약관을 따릅니다. DefiLlama 데이터는 개인/비상업 용도입니다. 상업적 사용은 벤더와 별도 계약하세요."
-- CoinGecko는 출처 표기 필요. CoinPaprika는 "Powered by CoinPaprika" 필요. CLI `--verbose`와 README에 표기.
-- DexPaprika/DexScreener/GeckoTerminal은 API 전용 약관이 없거나 "beta"다. **미해결 위험**으로 기록하고, 상업 배포 전 확인이 필요하다.
+- CoinGecko는 출처 표기 필요. CLI `--verbose`와 README에 표기.
+- DexPaprika는 API 전용 약관이 사실상 없고 서비스가 "beta"다. **미해결 위험**으로 기록하고, 상업 배포 전 확인이 필요하다. PancakeSwap 내부 엔드포인트(`wallet-api`)는 v1에서 쓰지 않는다.
+- 미구현 후보 벤더(CoinPaprika 등)의 약관은 README의 "향후 폴백" 절에만 적는다.
 
 ---
 
@@ -426,14 +490,16 @@ defi iloss-surface --base <addr> --quote <addr> --value 1000 \
 
 | 위험 | 완화 |
 |---|---|
-| 무료 벤더가 예고 없이 죽음 | 공통 계층 + 폴백 2곳, 벤더별 모듈 격리, 라이브 스모크 테스트 |
+| 무료 벤더가 예고 없이 죽음 | 공통 계층, 벤더별 모듈 격리, 교체 지점은 히스토리 한 곳, 라이브 스모크 테스트 |
 | DexPaprika 키 없이는 "전체" 불가 | 기본은 1페이지/큐레이티드 995로 동작, `--all`은 키 요구 |
 | Alchemy 키 필수(사용자 결정) | `MissingApiKey`에 env 이름과 가입 URL 포함, ≤365일은 키 없이 동작 |
-| 공개 RPC 배치 제한/불안정 | RPC URL 목록 설정, 실패 시 DexScreener 폴백, V2만 보장 |
+| Alchemy 심볼 모호성 | 플랫폼 주소 우선, 없으면 심볼, 중복이면 `AmbiguousSymbol` + 수동 우회 플래그 |
+| Alchemy USD 전용 | `UnsupportedCurrency`로 즉시 실패(조용한 0 반환 금지) |
+| 공개 RPC 배치 제한/불안정 | RPC URL 목록 설정, 실패 시 명시적 에러(다른 벤더 데이터로 대체하지 않음), V2만 보장 |
 | 벤더 간 가격 불일치 | 한 계산에 한 벤더만 사용, `confidence`/`timestamp` 노출 |
 | 미공개 레이트리밋 | 보수적 기본값 + 429 처리 + `--rate-limit` |
-| V3/stale 풀 | 명시적 `UnsupportedPool` 에러, 조용한 오답 금지 |
-| ToS 불명확(DEX 벤더) | 문서화 + 상업 사용 시 확인 요구 |
+| V3/stable 풀 | `UnsupportedPool`(풀 주소 포함)로 명시적 실패. 정식 V3는 향후 별도 프로젝트 |
+| ToS 불명확(DexPaprika) | 문서화 + 상업 사용 시 확인 요구 |
 
 ---
 
@@ -444,4 +510,5 @@ defi iloss-surface --base <addr> --quote <addr> --value 1000 \
 - `compare()`의 필드 순서와 `CompareInput` 빌더 여부.
 - CLI 하위 명령의 플래그 세부 이름.
 - 픽스처를 어떤 응답에서 얼마나 잘라 담을지.
-- `iloss_surface` 그리드 해상도 기본값(원본 300×300 = 90,000점은 과함; 100×100 제안).
+- BSC RPC 호출의 ABI 인코딩 세부(`getPair(address,address)` selector, 32바이트 패딩, `getReserves()` 디코딩).
+- Alchemy 366일 윈도우 분할 시 경계 날짜 중복 제거 방식.
