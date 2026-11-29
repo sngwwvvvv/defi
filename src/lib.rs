@@ -1,6 +1,8 @@
 //! Type-safe DeFi analytics: TVL, prices, impermanent loss, and BSC DEX data.
 
+pub mod api;
 pub mod cache;
+pub mod config;
 pub mod error;
 pub mod http;
 pub mod math;
