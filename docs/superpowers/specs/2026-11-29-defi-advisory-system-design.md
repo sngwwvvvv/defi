@@ -115,7 +115,9 @@ src/
     lp.rs           # 순수 함수: 스냅샷 -> Decision
   store/
     mod.rs          # sqlx 연결, 마이그레이션
-    signals.rs      # 신호/포지션/런 저장
+    signals.rs      # 신호/런 저장
+    pools.rs        # LP 스냅샷 저장/조회
+    positions.rs    # 포지션/NAV 저장
   api/
     mod.rs          # axum 라우터, auth, health
   bin/
@@ -295,19 +297,21 @@ protocols(slug text primary key, name text, gecko_id text, category text,
 
 -- 주간 회전 스냅샷 (평가 입력 보존)
 protocol_snapshots(id bigserial primary key, slug text, taken_at timestamptz,
-  tvl_usd numeric, mcap_usd numeric, price_usd numeric,
-  tvl7_pct numeric, tvl30_pct numeric, price7_pct numeric, price30_pct numeric,
+  tvl_usd double precision, mcap_usd double precision, price_usd double precision,
+  tvl7_pct double precision, tvl30_pct double precision,
+  price7_pct double precision, price30_pct double precision,
   regime text, inputs_hash text)
 
 -- LP 스냅샷
 pool_snapshots(id bigserial primary key, pool_address text, taken_at timestamptz,
-  block_number bigint, reserve0 numeric, reserve1 numeric,
-  decimals0 int, decimals1 int, price_ratio numeric,
-  liquidity_usd numeric, volume_usd_24h numeric, fee_apr_proxy numeric)
+  block_number bigint, reserve0 text, reserve1 text,
+  decimals0 int, decimals1 int, price_ratio double precision,
+  liquidity_usd double precision, volume_usd_24h double precision,
+  fee_apr_proxy double precision)
 
 -- 신호 (불변). status: proposed|acknowledged|filled|closed|ignored|expired
 signals(id uuid primary key, strategy text, subject_type text, subject_id text,
-  action text, score numeric, facts jsonb, invalidation jsonb,
+  action text, score double precision, facts jsonb, invalidation jsonb,
   thresholds_version text, code_version text, mode text not null,
   created_at timestamptz, expires_at timestamptz, status text,
   delivered_at timestamptz, delivery text,
@@ -315,16 +319,20 @@ signals(id uuid primary key, strategy text, subject_type text, subject_id text,
 
 -- 사람이 기록한 포지션 (mode: PAPER|LIVE)
 -- LP: entry_ratio = quote/base 정규화 가격비, entry_price_usd = base 토큰 USD
-positions(id uuid primary key, strategy text, subject_id text, mode text not null,
-  opened_at timestamptz, entry_ratio numeric, entry_price_usd numeric,
-  size_usd numeric, amount_base numeric, amount_quote numeric,
-  status text, closed_at timestamptz, exit_ratio numeric,
-  exit_price_usd numeric, exit_value_usd numeric, pnl_usd numeric,
-  fees_est_usd numeric, notes text)
+positions(id uuid primary key, signal_id uuid references signals(id),
+  strategy text, subject_id text, mode text not null,
+  opened_at timestamptz, entry_ratio double precision,
+  entry_price_usd double precision, entry_liquidity_usd double precision,
+  size_usd double precision,
+  amount_base double precision, amount_quote double precision,
+  ratio_source text not null default 'snapshot',
+  status text, closed_at timestamptz, exit_ratio double precision,
+  exit_price_usd double precision, exit_value_usd double precision,
+  pnl_usd double precision, fees_est_usd double precision, notes text)
 
 -- 자산/현금 기준 (수동 입력)
 portfolio_snapshots(id bigserial primary key, taken_at timestamptz,
-  total_usd numeric, cash_usd numeric, note text)
+  total_usd double precision, cash_usd double precision, note text)
 
 position_events(id bigserial primary key, position_id uuid, at timestamptz,
   kind text, payload jsonb)
@@ -336,6 +344,8 @@ runs(id bigserial primary key, job text, started_at timestamptz,
 
 - `signals.facts`에 평가 입력과 계산 결과를 모두 넣어 재현 가능하게 한다.
 - `dedupe_key = hash(strategy|subject|action|thresholds_version|bucket)`로 중복 발행을 막는다.
+- `positions.signal_id`에 부분 unique 인덱스를 두어 한 신호를 두 번 기록하지 못하게 한다.
+- 금액·비율은 `double precision`(Rust `f64`), 리저브는 `text`(10진 문자열, u112 보존)로 저장한다.
 - 보존: 스냅샷 1년, 신호 2년, 런 90일. 5 GB 안에 충분하다.
 
 ## 9. API 계약
