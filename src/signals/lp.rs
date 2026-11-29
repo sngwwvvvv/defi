@@ -68,7 +68,8 @@ pub fn depegged_stable(
             return None;
         }
         let off_peg = match stable_prices.get(&token) {
-            Some(price) => !price.is_finite() || (price - 1.0).abs() * 100.0 > max_depeg_pct,
+            // The epsilon absorbs f64 error: 0.99 deviates by 1.0000000000000009%.
+            Some(price) => !price.is_finite() || (price - 1.0).abs() * 100.0 - max_depeg_pct > 1e-9,
             None => true,
         };
         off_peg.then_some(token)
@@ -442,6 +443,29 @@ mod tests {
         prices.insert(STABLECOINS[0].to_string(), 0.98);
         assert_eq!(
             depegged_stable(&[STABLECOINS[0], "0xtoken"], &prices, 1.0).as_deref(),
+            Some(STABLECOINS[0])
+        );
+    }
+
+    #[test]
+    fn stable_at_exactly_one_percent_passes() {
+        for price in [0.99, 1.01] {
+            let mut prices = HashMap::new();
+            prices.insert(STABLECOINS[0].to_string(), price);
+            assert_eq!(
+                depegged_stable(&[STABLECOINS[0]], &prices, 1.0),
+                None,
+                "price {price}"
+            );
+        }
+    }
+
+    #[test]
+    fn stable_just_beyond_one_percent_is_excluded() {
+        let mut prices = HashMap::new();
+        prices.insert(STABLECOINS[0].to_string(), 0.989);
+        assert_eq!(
+            depegged_stable(&[STABLECOINS[0]], &prices, 1.0).as_deref(),
             Some(STABLECOINS[0])
         );
     }
