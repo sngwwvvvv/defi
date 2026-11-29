@@ -1,5 +1,7 @@
 //! Deterministic LP entry and exit rules. Pure: every input arrives as an argument.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 
 use crate::math::impermanent_loss;
@@ -24,6 +26,7 @@ pub struct LpThresholds {
     pub max_data_age_secs: i64,
     pub max_liquidity_drop_pct: f64,
     pub review_after_days: i64,
+    pub max_stable_depeg_pct: f64,
 }
 
 impl Default for LpThresholds {
@@ -39,8 +42,37 @@ impl Default for LpThresholds {
             max_data_age_secs: 7_200,
             max_liquidity_drop_pct: 50.0,
             review_after_days: 30,
+            max_stable_depeg_pct: 1.0,
         }
     }
+}
+
+/// Stablecoins on BSC (lowercase addresses): USDT, USDC, BUSD, FDUSD.
+pub const STABLECOINS: [&str; 4] = [
+    "0x55d398326f99059ff775485246999027b3197955",
+    "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+    "0xe9e7cea3dedca5984780bafc599bd69add087d56",
+    "0xc5f0f7b66764f6ec8c8dff7ba683102295e16409",
+];
+
+/// The first stablecoin in `pool_tokens` that is off its peg or has no price.
+/// `stable_prices` is keyed by lowercase address; a missing price fails closed.
+pub fn depegged_stable(
+    pool_tokens: &[&str],
+    stable_prices: &HashMap<String, f64>,
+    max_depeg_pct: f64,
+) -> Option<String> {
+    pool_tokens.iter().find_map(|token| {
+        let token = token.to_ascii_lowercase();
+        if !STABLECOINS.contains(&token.as_str()) {
+            return None;
+        }
+        let off_peg = match stable_prices.get(&token) {
+            Some(price) => !price.is_finite() || (price - 1.0).abs() * 100.0 > max_depeg_pct,
+            None => true,
+        };
+        off_peg.then_some(token)
+    })
 }
 
 impl LpThresholds {
@@ -390,7 +422,43 @@ mod tests {
         assert_eq!(t.min_fee_apr_pct, 20.0);
         assert_eq!(t.max_data_age_secs, 7_200);
         assert_eq!(t.review_after_days, 30);
+        assert_eq!(t.max_stable_depeg_pct, 1.0);
         assert_eq!(t, LpThresholds::default());
+    }
+
+    #[test]
+    fn stable_within_one_percent_passes() {
+        let mut prices = HashMap::new();
+        prices.insert(STABLECOINS[0].to_string(), 0.995);
+        assert_eq!(
+            depegged_stable(&[STABLECOINS[0], "0xtoken"], &prices, 1.0),
+            None
+        );
+    }
+
+    #[test]
+    fn stable_beyond_one_percent_is_excluded() {
+        let mut prices = HashMap::new();
+        prices.insert(STABLECOINS[0].to_string(), 0.98);
+        assert_eq!(
+            depegged_stable(&[STABLECOINS[0], "0xtoken"], &prices, 1.0).as_deref(),
+            Some(STABLECOINS[0])
+        );
+    }
+
+    #[test]
+    fn missing_stable_price_is_treated_as_depegged() {
+        let prices = HashMap::new();
+        assert_eq!(
+            depegged_stable(&[STABLECOINS[0]], &prices, 1.0).as_deref(),
+            Some(STABLECOINS[0])
+        );
+    }
+
+    #[test]
+    fn non_stable_pair_is_never_flagged() {
+        let prices = HashMap::new();
+        assert_eq!(depegged_stable(&["0xaaa", "0xbbb"], &prices, 1.0), None);
     }
 
     #[test]

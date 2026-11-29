@@ -1,6 +1,6 @@
 //! LP candidate discovery from DexPaprika and exact PancakeSwap V2 snapshots.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -11,8 +11,8 @@ use crate::jobs::regime;
 use crate::providers::bsc_rpc;
 use crate::providers::dexpaprika::{DexPool, PoolFilter};
 use crate::signals::lp::{
-    evaluate_entry, evaluate_position, fee_apr_pct, LpDecision, LpMarket, LpPositionState,
-    LpThresholds,
+    depegged_stable, evaluate_entry, evaluate_position, fee_apr_pct, LpDecision, LpMarket,
+    LpPositionState, LpThresholds, STABLECOINS,
 };
 use crate::signals::{Action as LpAction, Mode, NewSignal, Strategy};
 use crate::store::pools::{self, PoolSnapshot};
@@ -48,6 +48,19 @@ pub async fn candidates(defi: &Defi, thresholds: &LpThresholds) -> Result<Vec<De
         )
         .await?;
 
+    let keys: Vec<String> = STABLECOINS
+        .iter()
+        .map(|token| format!("bsc:{token}"))
+        .collect();
+    let quotes = defi.prices(&keys).await?;
+    let stable_prices: HashMap<String, f64> = quotes
+        .into_iter()
+        .filter_map(|(key, point)| {
+            let token = key.rsplit(':').next()?.to_ascii_lowercase();
+            Some((token, point.price))
+        })
+        .collect();
+
     let mut ranked: Vec<(f64, DexPool)> = pools
         .into_iter()
         .filter(|pool| pool.dex == PANCAKE_V2)
@@ -55,6 +68,16 @@ pub async fn candidates(defi: &Defi, thresholds: &LpThresholds) -> Result<Vec<De
         .filter(|pool| {
             pool.liquidity_usd
                 .is_some_and(|liquidity| liquidity >= thresholds.min_liquidity_usd)
+        })
+        .filter(|pool| {
+            let base = pool.base.to_string();
+            let quote = pool.quote.to_string();
+            depegged_stable(
+                &[base.as_str(), quote.as_str()],
+                &stable_prices,
+                thresholds.max_stable_depeg_pct,
+            )
+            .is_none()
         })
         .filter_map(|pool| {
             let fee_apr = fee_apr_pct(pool.volume_usd_24h?, pool.liquidity_usd?)?;

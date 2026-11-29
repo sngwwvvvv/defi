@@ -9,6 +9,7 @@ max_ratio_deviation_pct = 20.0
 max_data_age_secs = 7200
 max_liquidity_drop_pct = 50.0
 review_after_days = 30
+max_stable_depeg_pct = 1.0
 
 [rotation]
 min_tvl_usd = 1000000.0

@@ -13,7 +13,7 @@ use defi::signals::lp::LpThresholds;
 use defi::signals::{Action, Mode};
 use defi::store::{self, Db};
 use serde_json::json;
-use wiremock::matchers::{body_string_contains, method, path, query_param};
+use wiremock::matchers::{body_string_contains, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const A: &str = "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82";
@@ -50,6 +50,7 @@ fn config(server: &MockServer) -> Config {
             dexpaprika: server.uri(),
             pancakeswap_tokens: format!("{}/tokens.json", server.uri()),
             bsc_rpcs: vec![server.uri()],
+            llama_coins: server.uri(),
             ..BaseUrls::default()
         },
         refresh: false,
@@ -79,6 +80,25 @@ async fn mount_curated(server: &MockServer) {
                 {"name": "Token B", "symbol": "B", "address": B, "chainId": 56}
             ]
         })))
+        .mount(server)
+        .await;
+    mount_stable_prices(server).await;
+}
+
+/// Every BSC stablecoin quoted at exactly $1.00, so no pool is depegged.
+async fn mount_stable_prices(server: &MockServer) {
+    let coins: serde_json::Map<String, serde_json::Value> = defi::signals::lp::STABLECOINS
+        .iter()
+        .map(|token| {
+            (
+                format!("bsc:{token}"),
+                json!({"price": 1.0, "timestamp": 1_700_000_000}),
+            )
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/prices/current/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "coins": coins })))
         .mount(server)
         .await;
 }
