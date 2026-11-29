@@ -48,6 +48,7 @@ Ethereum, BSC, and Base at once.
 ```sh
 cargo run --features server --bin defi-api
 cargo run --features server --bin defi-cron -- lp
+cargo run --features server --bin defi-cron -- rotation
 cargo run --features cli --bin defi-admin -- nav 10000 4000
 ```
 
@@ -56,6 +57,11 @@ advisory database. It needs `DEFI_API_URL` and `DEFI_API_TOKEN` and prints the
 API response verbatim. Subcommands: `fill <signal_id> <size_usd> [entry_ratio]`,
 `close <position_id> <exit_value_usd>`, `skip <signal_id>`,
 `undo <position_id>`, `nav <total_usd> <cash_usd>`. Exit codes match `defi`.
+
+`defi-cron rotation` runs weekly (Monday 00:00 UTC on Railway), needs no extra
+env vars, and writes `protocol_snapshots` + `signals`. It needs a longer timeout
+than the API: set `DEFI_TIMEOUT_SECS=120`. One `/protocol/{slug}` response can
+exceed 30 MB (Curve ~32 MB), and the default 30 s timeout would abort the run.
 
 ## CLI
 
