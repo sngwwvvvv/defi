@@ -287,6 +287,7 @@ async fn healthy_pool_creates_one_enter_signal() {
     assert_eq!(stats.entered, 1);
     assert_eq!(stats.exited, 0);
     assert_eq!(stats.no_data, 0);
+    assert!(stats.risk_on);
 
     let signals = lp_signals(&db).await;
     let enters: Vec<_> = signals
@@ -318,6 +319,7 @@ async fn healthy_pool_creates_one_enter_signal() {
     assert_eq!(status, "ok");
     let stats_json = stats_json.unwrap();
     assert_eq!(stats_json["entered"], 1);
+    assert_eq!(stats_json["regime"].as_str(), Some("RISK_ON"));
     assert_eq!(stats_json["nav_age_secs"].as_i64(), Some(86_400));
 }
 
@@ -339,6 +341,7 @@ async fn risk_off_creates_no_enter_signal() {
     assert_eq!(stats.candidates, 1);
     assert_eq!(stats.snapshots, 1);
     assert_eq!(stats.entered, 0);
+    assert!(!stats.risk_on);
     assert!(lp_signals(&db).await.is_empty());
 }
 

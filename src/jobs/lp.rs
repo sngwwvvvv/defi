@@ -140,6 +140,8 @@ pub struct RunStats {
     pub entered: usize,
     pub exited: usize,
     pub no_data: usize,
+    /// Whole-chain 30-day regime used for this run; false means ENTER was suppressed.
+    pub risk_on: bool,
 }
 
 impl RunStats {
@@ -150,6 +152,7 @@ impl RunStats {
             "entered": self.entered,
             "exited": self.exited,
             "no_data": self.no_data,
+            "regime": if self.risk_on { "RISK_ON" } else { "RISK_OFF" },
             "nav_age_secs": nav_age_secs,
             "errors": errors,
         })
@@ -214,7 +217,10 @@ async fn collect_and_evaluate(
     let risk_on = regime_risk_on(defi).await;
 
     let mut errors = Vec::new();
-    let mut stats = RunStats::default();
+    let mut stats = RunStats {
+        risk_on,
+        ..RunStats::default()
+    };
 
     // A discovery failure must not cost exits: positions are evaluated either way.
     let candidates = match candidates(defi, thresholds).await {
