@@ -26,7 +26,7 @@
 - Rust `1.100.1` 고정(`rust-toolchain.toml`), `Cargo.toml`의 `rust-version = "1.100"`, `Cargo.lock` 커밋.
 - 직접 의존성은 정확 버전 `=x.y.z`로 고정한다. 새 의존성도 예외 없음.
 - 라이브러리 코드(`src/`, 바이너리 `main` 제외)에서 `unwrap()`, `expect()`, `panic!()` 금지. 테스트는 예외.
-- 숫자는 문자열로 반환하지 않는다. `f64`/`Pct`/`Ratio`/DB `numeric`을 쓰고 CLI에서만 포맷한다.
+- 숫자는 문자열로 반환하지 않는다. `f64`/`Pct`/`Ratio`/DB `double precision`을 쓰고 CLI에서만 포맷한다.
 - 실행 모드는 `OFF | PAPER | LIVE` 3-state. 기본값은 **`PAPER`**. `OFF`는 ENTER만 억제하고 EXIT/경고는 유지.
 - LP는 **BSC PancakeSwap V2만** 대상. V3/stable은 `UnsupportedPool`.
 - API 읽기 경로에서 벤더를 호출하지 않는다. cron만 벤더/온체인에 접근한다.
@@ -219,16 +219,9 @@ Expected: FAIL — module/type missing.
 - `git rev-parse --short HEAD` 성공 시 `cargo:rustc-env=DEFI_GIT_SHA=<sha>`, 실패 시 `unknown`.
 - `cargo:rerun-if-changed=.git/HEAD`.
 
-`src/lib.rs`:
-```rust
-pub mod signals;
-#[cfg(feature = "server")]
-pub mod store;
-#[cfg(feature = "server")]
-pub mod api;
-#[cfg(feature = "server")]
-pub mod jobs;
-```
+`src/lib.rs`에는 이 Task에서 `pub mod signals;`만 추가한다. `pub mod store;`, `pub mod server;`,
+`pub mod jobs;`는 각각 그 디렉터리를 만드는 Task 3, 6, 9가 추가한다(없는 모듈을 먼저 선언하면
+`--features server` 빌드가 깨진다). 기존 `pub mod api;`(`Defi` 파사드)는 그대로 둔다.
 
 `src/signals/mod.rs`:
 ```rust
@@ -274,6 +267,7 @@ git commit -m "feat: add server config and mode types"
 - Create: `src/store/mod.rs`
 - Create: `docker-compose.test.yml`
 - Create: `tests/db.rs`
+- Modify: `src/lib.rs`
 - Modify: `src/error.rs`
 
 **Interfaces:**
@@ -345,6 +339,7 @@ impl Db {
 `connect`는 `PgPoolOptions::new().max_connections(5).connect(url)`.
 `migrate`는 `sqlx::migrate!("./migrations").run(&self.pool)`.
 `src/error.rs`에 `Database(String)`, `Conflict(String)` 추가. `exit_code`는 둘 다 1.
+`src/lib.rs`에 `#[cfg(feature = "server")] pub mod store;`를 추가한다.
 
 `docker-compose.test.yml`:
 ```yaml
@@ -370,7 +365,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add migrations src/store/mod.rs src/error.rs docker-compose.test.yml tests/db.rs
+git add migrations src/store/mod.rs src/error.rs src/lib.rs docker-compose.test.yml tests/db.rs
 git commit -m "feat: add postgres schema and store connection"
 ```
 
@@ -585,21 +580,25 @@ git commit -m "feat: add position and NAV store with idempotent fills"
 
 ### Task 6: API skeleton, auth, health
 
+`src/api.rs`는 이미 `Defi` 파사드가 차지하고 있으므로(`src/api.rs`와 `src/api/mod.rs`는 공존 불가),
+axum 서버는 **`src/server/`** 모듈에 만든다.
+
 **Files:**
-- Create: `src/api/mod.rs`
-- Create: `src/api/error.rs`
+- Create: `src/server/mod.rs`
+- Create: `src/server/error.rs`
 - Create: `src/bin/defi-api.rs`
 - Create: `tests/api_auth.rs`
+- Modify: `src/lib.rs`
 - Modify: `Cargo.toml`
 
 **Interfaces:**
 - Consumes: `Db`, `AppConfig`, `Mode`.
 - Produces:
-  - `api::AppState { db: Db, token: String, mode: Mode }`
-  - `api::router(state: AppState) -> axum::Router`
+  - `server::AppState { db: Db, token: String, mode: Mode }`
+  - `server::router(state: AppState) -> axum::Router`
   - `GET /health` (public) → 200 `{"status":"ok","db":"ok"}`, DB 실패 시 503
   - `GET /v1/version` (auth) → `{"version":..., "git_sha":..., "mode":"PAPER"}`
-  - `api::ApiError`는 `IntoResponse` 구현
+  - `server::ApiError`는 `IntoResponse` 구현
 
 - [ ] **Step 1: Write failing auth tests**
 
@@ -613,7 +612,7 @@ use tower::ServiceExt;
 #[tokio::test]
 async fn version_requires_a_bearer_token() {
     let state = test_state(); // connect_lazy, token "secret", mode Paper
-    let app = defi::api::router(state);
+    let app = defi::server::router(state);
     let res = app
         .oneshot(Request::builder().uri("/v1/version").body(Body::empty()).unwrap())
         .await.unwrap();
@@ -622,7 +621,7 @@ async fn version_requires_a_bearer_token() {
 
 #[tokio::test]
 async fn version_with_token_reports_mode_and_sha() {
-    let app = defi::api::router(test_state());
+    let app = defi::server::router(test_state());
     let res = app
         .oneshot(
             Request::builder()
@@ -638,9 +637,9 @@ async fn version_with_token_reports_mode_and_sha() {
     assert_eq!(json["mode"], "PAPER");
 }
 
-fn test_state() -> defi::api::AppState {
+fn test_state() -> defi::server::AppState {
     let db = defi::store::Db::connect_lazy("postgres://placeholder").unwrap();
-    defi::api::AppState::new(db, "secret", defi::signals::Mode::Paper)
+    defi::server::AppState::new(db, "secret", defi::signals::Mode::Paper)
 }
 ```
 
@@ -649,11 +648,11 @@ fn test_state() -> defi::api::AppState {
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `cargo test --features server --test api_auth`
-Expected: FAIL — `defi::api` missing.
+Expected: FAIL — `defi::server` missing.
 
 - [ ] **Step 3: Implement router, auth middleware, error mapping**
 
-`src/api/error.rs`:
+`src/server/error.rs`:
 ```rust
 pub struct ApiError(pub Error);
 impl axum::response::IntoResponse for ApiError { /* status mapping */ }
@@ -662,11 +661,13 @@ impl axum::response::IntoResponse for ApiError { /* status mapping */ }
 `UnsupportedPool|UnsupportedCurrency` 422, `RateLimited` 429, `MissingApiKey` 503,
 `Database|Io|Decode` 500, `Api|Http|Network|Data|QuotaExceeded` 502.
 
-`src/api/mod.rs`:
+`src/server/mod.rs`:
 - `AppState::new(db, token, mode)`, `require_token` 미들웨어.
 - public router `/health`; private router `/v1/version` + `route_layer(from_fn_with_state(...))`.
 - `require_token`은 `Authorization` 헤더가 정확히 `Bearer <token>`일 때만 통과. 그 외 401.
 - `health`는 `SELECT 1`; 실패 시 503.
+
+`src/lib.rs`에 `#[cfg(feature = "server")] pub mod server;`를 추가한다.
 
 `src/bin/defi-api.rs`:
 - `AppConfig::from_env()`, `Db::connect`, `migrate`, `axum::serve(TcpListener, router)`.
@@ -683,7 +684,7 @@ Expected: `listening on 0.0.0.0:3000` (DB가 없으면 시작 실패 — 그게 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/api src/bin/defi-api.rs tests/api_auth.rs Cargo.toml Cargo.lock
+git add src/server src/bin/defi-api.rs src/lib.rs tests/api_auth.rs Cargo.toml Cargo.lock
 git commit -m "feat: add authenticated API skeleton and health check"
 ```
 
@@ -692,13 +693,23 @@ git commit -m "feat: add authenticated API skeleton and health check"
 ### Task 7: API read endpoints
 
 **Files:**
-- Create: `src/api/read.rs`
-- Modify: `src/api/mod.rs`
+- Create: `src/server/read.rs`
+- Create: `src/store/pools.rs`
+- Create: `tests/db_pools.rs`
+- Modify: `src/server/mod.rs`
+- Modify: `src/store/mod.rs`
 - Create: `tests/api_read.rs`
 
 **Interfaces:**
 - Consumes: `AppState`, `store::signals`, `store::positions`.
 - Produces:
+  - `store::pools::PoolSnapshot { pool_address: String, taken_at: DateTime<Utc>,
+    block_number: Option<i64>, reserve0: String, reserve1: String, decimals0: i32,
+    decimals1: i32, price_ratio: f64, liquidity_usd: f64, volume_usd_24h: f64,
+    fee_apr_pct: f64 }`
+  - `store::pools::insert(db, &PoolSnapshot) -> Result<(), Error>`
+  - `store::pools::latest(db, &str) -> Result<Option<PoolSnapshot>, Error>`
+  - `store::pools::recent(db, &str, i64) -> Result<Vec<PoolSnapshot>, Error>` (최신순)
   - `GET /v1/signals?strategy=lp&status=proposed&limit=50`
   - `GET /v1/signals/{id}`
   - `GET /v1/positions?mode=PAPER&status=open`
@@ -706,7 +717,7 @@ git commit -m "feat: add authenticated API skeleton and health check"
   - `GET /v1/pools/{address}/snapshot`
   - `GET /v1/brief` — 이 계획에서는 `rotation: null`, `lp` 요약. `draft_ko`는 Plan 3(Hermes)에서 추가
 
-- [ ] **Step 1: Write failing read tests**
+- [ ] **Step 1: Write failing read and pool-store tests**
 
 `tests/api_read.rs` (DB 필요, `#[ignore]`):
 - `signals_list_filters_by_strategy_and_status`
@@ -717,12 +728,19 @@ git commit -m "feat: add authenticated API skeleton and health check"
 
 `brief` 테스트는 NAV를 8일 전으로 넣고 `nav_age_secs > 7*86400`, `mode == "PAPER"`를 확인한다.
 
+`tests/db_pools.rs` (DB 필요, `#[ignore]`):
+- `snapshot_round_trips_and_latest_wins` — 두 번 insert 후 `latest`가 나중 것.
+- `recent_returns_newest_first` — 3개 insert 후 `recent(2)`가 최신 2개.
+
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `cargo test --features server --test api_read -- --ignored`
 Expected: FAIL — routes missing.
 
-- [ ] **Step 3: Implement read handlers**
+Run: `cargo test --features server --test db_pools -- --ignored`
+Expected: FAIL — `store::pools` missing.
+
+- [ ] **Step 3: Implement read handlers and the pool snapshot store**
 
 - 쿼리 파라미터는 `#[derive(Deserialize)]` struct로 받는다. `limit` 기본 50, 최대 200.
 - `strategy`/`status`/`mode`는 `FromStr`으로 파싱, 잘못된 값은 400.
@@ -741,16 +759,25 @@ Expected: FAIL — routes missing.
   `draft_ko`는 Plan 3에서 추가한다. 이 계획의 brief는 사실 JSON만 반환한다.
 - `/v1/pools/{address}/snapshot`은 `store::pools::latest` 최신 1건. 없으면 404.
 
+`src/store/pools.rs`:
+- `fee_apr_proxy` 컬럼을 `fee_apr_pct`로 alias한다.
+- `insert`는 `INSERT INTO pool_snapshots (...)`.
+- `latest`/`recent`는 `ORDER BY taken_at DESC LIMIT $2`.
+- `src/store/mod.rs`에 `pub mod pools;`를 추가한다.
+
 - [ ] **Step 4: Run tests**
 
 Run: `cargo test --features server --test api_read -- --ignored`
 Expected: PASS.
 
+Run: `cargo test --features server --test db_pools -- --ignored`
+Expected: PASS.
+
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/api/read.rs src/api/mod.rs tests/api_read.rs
-git commit -m "feat: add read-only advisory API endpoints"
+git add src/server/read.rs src/server/mod.rs src/store/pools.rs src/store/mod.rs tests/api_read.rs tests/db_pools.rs
+git commit -m "feat: add read-only advisory API endpoints and pool snapshot store"
 ```
 
 ---
@@ -928,47 +955,32 @@ git commit -m "feat: add deterministic LP entry and exit rules"
 **Files:**
 - Create: `src/jobs/mod.rs`
 - Create: `src/jobs/lp.rs`
-- Create: `src/store/pools.rs`
-- Modify: `src/store/mod.rs`
+- Modify: `src/lib.rs`
 - Modify: `src/api.rs` (add `Defi::curated_tokens`)
 - Create: `tests/lp_collector.rs`
-- Create: `tests/db_pools.rs`
 
 **Interfaces:**
-- Consumes: `Defi`, `DexPool`, `bsc_rpc`, `pancakeswap::curated_tokens`, `LpThresholds`.
+- Consumes: `Defi`, `DexPool`, `bsc_rpc`, `pancakeswap::curated_tokens`, `LpThresholds`,
+  `store::pools::{PoolSnapshot, insert}` (Task 7에서 만든 것).
 - Produces:
-  - `store::pools::PoolSnapshot { pool_address: String, taken_at: DateTime<Utc>,
-    block_number: Option<i64>, reserve0: String, reserve1: String, decimals0: i32,
-    decimals1: i32, price_ratio: f64, liquidity_usd: f64, volume_usd_24h: f64,
-    fee_apr_pct: f64 }`
-  - `store::pools::insert(db, &PoolSnapshot) -> Result<(), Error>`
-  - `store::pools::latest(db, &str) -> Result<Option<PoolSnapshot>, Error>`
-  - `store::pools::recent(db, &str, i64) -> Result<Vec<PoolSnapshot>, Error>` (최신순)
   - `jobs::lp::candidates(defi: &Defi, thresholds: &LpThresholds) -> Result<Vec<DexPool>, Error>`
   - `jobs::lp::snapshot_pool(defi: &Defi, pool: &DexPool, now)
     -> Result<Option<store::pools::PoolSnapshot>, Error>`
   - `Defi::curated_tokens(&self) -> Result<Vec<TokenRef>, Error>`
 
-- [ ] **Step 1: Write failing collector and store tests**
+- [ ] **Step 1: Write failing collector tests**
 
 `tests/lp_collector.rs` (wiremock, DB 불필요):
 - `candidates_keep_only_curated_pancakeswap_v2_pools` — DexPaprika 응답에 큐레이티드/비큐레이티드 풀을 섞고, 큐레이티드만 남는지 확인.
 - `snapshot_pool_normalizes_decimals_and_computes_fee_apr` — base 6, quote 18, reserves 1e6/2e18 → ratio 2.0, fee_apr 계산 확인.
 - `snapshot_pool_skips_non_v2_pair` — `getPair` 결과가 0 → `None`.
 
-`tests/db_pools.rs` (`#[ignore]`, DB):
-- `snapshot_round_trips_and_latest_wins` — 두 번 insert 후 `latest`가 나중 것.
-- `recent_returns_newest_first` — 3개 insert 후 `recent(2)`가 최신 2개.
-
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `cargo test --features server --test lp_collector`
 Expected: FAIL — `jobs::lp` missing.
 
-Run: `cargo test --features server --test db_pools -- --ignored`
-Expected: FAIL — `store::pools` missing.
-
-- [ ] **Step 3: Implement the collector and snapshot store**
+- [ ] **Step 3: Implement the collector**
 
 `Defi::curated_tokens`는 기존 `pancakeswap::curated_tokens`를 호출한다.
 `candidates`:
@@ -983,25 +995,18 @@ Expected: FAIL — `store::pools` missing.
 - 정규화 비율 계산(0 또는 비유한이면 `None`).
 - `fee_apr_pct`는 `signals::lp`를 재사용.
 - `reserve0`/`reserve1`은 10진 문자열로 저장한다(`u128::to_string`).
-
-`store/pools.rs`:
-- `fee_apr_proxy` 컬럼을 `fee_apr_pct`로 alias한다.
-- `insert`는 `INSERT INTO pool_snapshots (...)`.
-- `latest`/`recent`는 `ORDER BY taken_at DESC LIMIT $2`.
+- `src/lib.rs`에 `#[cfg(feature = "server")] pub mod jobs;`를 추가한다.
 
 - [ ] **Step 4: Run tests**
 
 Run: `cargo test --features server --test lp_collector`
 Expected: PASS.
 
-Run: `cargo test --features server --test db_pools -- --ignored`
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/jobs/mod.rs src/jobs/lp.rs src/store/pools.rs src/store/mod.rs src/api.rs tests/lp_collector.rs tests/db_pools.rs
-git commit -m "feat: collect and store LP pool snapshots"
+git add src/jobs/mod.rs src/jobs/lp.rs src/lib.rs src/api.rs tests/lp_collector.rs
+git commit -m "feat: collect LP pool snapshots with decimals and fee APR"
 ```
 
 ---
@@ -1086,9 +1091,9 @@ git commit -m "feat: run deterministic LP signals from cron"
 ### Task 11: API write endpoints + admin CLI
 
 **Files:**
-- Create: `src/api/write.rs`
+- Create: `src/server/write.rs`
 - Create: `src/bin/defi-admin.rs`
-- Modify: `src/api/mod.rs`
+- Modify: `src/server/mod.rs`
 - Modify: `Cargo.toml`
 - Create: `tests/api_write.rs`
 - Create: `tests/admin_cli.rs`
@@ -1132,7 +1137,7 @@ git commit -m "feat: run deterministic LP signals from cron"
 Run: `cargo test --features server --test api_write -- --ignored`
 Expected: FAIL — routes missing.
 
-Run: `cargo test --features server --test admin_cli`
+Run: `cargo test --features cli,server --test admin_cli`
 Expected: FAIL — binary missing.
 
 - [ ] **Step 3: Implement write endpoints and CLI**
@@ -1167,7 +1172,7 @@ cargo run --features cli --bin defi-admin -- nav 10000 4000
 Run: `cargo test --features server --test api_write -- --ignored`
 Expected: PASS.
 
-Run: `cargo test --features server --test admin_cli`
+Run: `cargo test --features cli,server --test admin_cli`
 Expected: PASS.
 
 Run: `cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features`
@@ -1176,7 +1181,7 @@ Expected: 모두 통과.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/api/write.rs src/api/mod.rs src/bin/defi-admin.rs tests/api_write.rs tests/admin_cli.rs README.md Cargo.toml Cargo.lock
+git add src/server/write.rs src/server/mod.rs src/bin/defi-admin.rs tests/api_write.rs tests/admin_cli.rs README.md Cargo.toml Cargo.lock
 git commit -m "feat: record human fills through API and admin CLI"
 ```
 

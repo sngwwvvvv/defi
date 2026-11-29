@@ -118,8 +118,8 @@ src/
     signals.rs      # 신호/런 저장
     pools.rs        # LP 스냅샷 저장/조회
     positions.rs    # 포지션/NAV 저장
-  api/
-    mod.rs          # axum 라우터, auth, health
+  server/
+    mod.rs          # axum 라우터, auth, health (api.rs는 기존 Defi 파사드가 사용)
   bin/
     defi-api.rs     # serve
     defi-cron.rs    # collect + evaluate + publish
