@@ -204,3 +204,75 @@ async fn pools_parse_token_addresses_and_liquidity() {
     );
     assert_eq!(pools[0].liquidity_usd, Some(1234.0));
 }
+
+#[tokio::test]
+async fn pools_without_usd_value_are_dropped() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/networks/bsc/pools/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [
+                {
+                    "id": "0x1111111111111111111111111111111111111111",
+                    "dex_id": "pancakeswap_v2",
+                    "price_usd": 1.0,
+                    "liquidity_usd": 10.0,
+                    "tokens": [
+                        { "id": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", "chain": "bsc" },
+                        { "id": "0x55d398326f99059ff775485246999027b3197955", "chain": "bsc" }
+                    ]
+                },
+                {
+                    "id": "0x2222222222222222222222222222222222222222",
+                    "dex_id": "pancakeswap_v2",
+                    "tokens": [
+                        { "id": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", "chain": "bsc" },
+                        { "id": "0x55d398326f99059ff775485246999027b3197955", "chain": "bsc" }
+                    ]
+                }
+            ],
+            "has_next_page": false
+        })))
+        .mount(&server)
+        .await;
+
+    let pools = dexpaprika::pools(
+        &client(),
+        &server.uri(),
+        &PoolFilter {
+            dex: None,
+            limit: 100,
+        },
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pools.len(), 1);
+}
+
+#[tokio::test]
+async fn pools_by_token_keeps_unpriced_pools_for_detection() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/networks/bsc/pools/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [{
+                "id": "0xafb2da14056725e3ba3a30dd846b6bbbd7886c56",
+                "dex_id": "pancakeswap_v3",
+                "tokens": [
+                    { "id": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bsc" },
+                    { "id": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", "chain": "bsc" }
+                ]
+            }],
+            "has_next_page": false
+        })))
+        .mount(&server)
+        .await;
+
+    let address = Address::parse("0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82").unwrap();
+    let pools = dexpaprika::pools_by_token(&client(), &server.uri(), &address, "pancakeswap_v3")
+        .await
+        .unwrap();
+    assert_eq!(pools.len(), 1);
+}

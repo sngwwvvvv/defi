@@ -92,13 +92,16 @@ fn coin_markets_parse_optional_fields() {
 #[test]
 fn tickers_missing_spread_is_none() {
     let rows = coingecko::parse_tickers(include_bytes!("fixtures/gecko_tickers.json")).unwrap();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.len(),
+        1,
+        "markets without a USD conversion are dropped"
+    );
     assert_eq!(rows[0].exchange, "Binance");
     assert_eq!(rows[0].spread, None);
-    assert_eq!(rows[0].volume_usd, Some(73123456.0));
+    assert_eq!(rows[0].volume_usd, 73123456.0);
+    assert_eq!(rows[0].price_usd, 59250.0);
     assert_eq!(rows[0].trust_score.as_deref(), Some("green"));
-    assert_eq!(rows[1].price_usd, None);
-    assert_eq!(rows[1].volume_usd, None);
 }
 
 #[test]

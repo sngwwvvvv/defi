@@ -78,6 +78,8 @@ key, `4` rate limited after retries.
 - Token symbols are resolved only against PancakeSwap's curated token list.
   Duplicate symbols (for example `DEXE`) return the candidate addresses instead
   of picking one.
+- Exchange markets and DEX pools without a USD valuation are excluded from list
+  results, so every returned row can be compared and ranked in USD.
 - `--format csv` is available for time series and list commands; single-object
   commands and the calculators use `--format json` or `text`.
 

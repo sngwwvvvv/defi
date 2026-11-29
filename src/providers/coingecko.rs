@@ -64,8 +64,8 @@ pub struct MarketRow {
     pub last: f64,
     pub volume: f64,
     pub spread: Option<f64>,
-    pub volume_usd: Option<f64>,
-    pub price_usd: Option<f64>,
+    pub volume_usd: f64,
+    pub price_usd: f64,
     pub trust_score: Option<String>,
     pub timestamp: DateTime<Utc>,
 }
@@ -142,24 +142,32 @@ pub fn parse_coin_markets(bytes: &[u8]) -> Result<Vec<CoinMarket>, Error> {
     decode(bytes)
 }
 
-pub fn parse_tickers(bytes: &[u8]) -> Result<Vec<MarketRow>, Error> {
-    let raw: RawTickers = decode(bytes)?;
-    Ok(raw
-        .tickers
+/// Drops tickers that have no USD conversion (markets quoted only in
+/// BTC/ETH): they cannot be ranked or compared in USD.
+fn rows_from_tickers(raw: RawTickers) -> Vec<MarketRow> {
+    raw.tickers
         .into_iter()
-        .map(|t| MarketRow {
-            exchange: t.market.name,
-            base: t.base,
-            target: t.target,
-            last: t.last,
-            volume: t.volume,
-            spread: t.bid_ask_spread_percentage,
-            volume_usd: t.converted_volume.get("usd").copied(),
-            price_usd: t.converted_last.get("usd").copied(),
-            trust_score: t.trust_score,
-            timestamp: t.timestamp,
+        .filter_map(|t| {
+            let volume_usd = *t.converted_volume.get("usd")?;
+            let price_usd = *t.converted_last.get("usd")?;
+            Some(MarketRow {
+                exchange: t.market.name,
+                base: t.base,
+                target: t.target,
+                last: t.last,
+                volume: t.volume,
+                spread: t.bid_ask_spread_percentage,
+                volume_usd,
+                price_usd,
+                trust_score: t.trust_score,
+                timestamp: t.timestamp,
+            })
         })
-        .collect())
+        .collect()
+}
+
+pub fn parse_tickers(bytes: &[u8]) -> Result<Vec<MarketRow>, Error> {
+    Ok(rows_from_tickers(decode(bytes)?))
 }
 
 pub fn parse_chart(bytes: &[u8]) -> Result<TimeSeries, Error> {
@@ -264,22 +272,7 @@ pub async fn exchange_markets(
             TTL_MARKETS,
         )
         .await?;
-    Ok(raw
-        .tickers
-        .into_iter()
-        .map(|t| MarketRow {
-            exchange: t.market.name,
-            base: t.base,
-            target: t.target,
-            last: t.last,
-            volume: t.volume,
-            spread: t.bid_ask_spread_percentage,
-            volume_usd: t.converted_volume.get("usd").copied(),
-            price_usd: t.converted_last.get("usd").copied(),
-            trust_score: t.trust_score,
-            timestamp: t.timestamp,
-        })
-        .collect())
+    Ok(rows_from_tickers(raw))
 }
 
 pub async fn history(

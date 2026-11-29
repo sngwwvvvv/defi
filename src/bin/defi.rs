@@ -421,8 +421,8 @@ async fn run(cli: Cli) -> Result<(), Error> {
                             row.base.clone(),
                             row.target.clone(),
                             row.last.to_string(),
-                            csv_num(row.volume_usd),
-                            csv_num(row.price_usd),
+                            row.volume_usd.to_string(),
+                            row.price_usd.to_string(),
                             row.trust_score.clone().unwrap_or_default(),
                         ]
                     }),

@@ -268,6 +268,11 @@ pub async fn pools(
             .await?;
         for row in page.results {
             if let Some(pool) = pool_from_row(row)? {
+                // A pool with no USD price or liquidity cannot be compared or
+                // ranked in USD, so it is not part of the public pool list.
+                if pool.price_usd.is_none() || pool.liquidity_usd.is_none() {
+                    continue;
+                }
                 out.push(pool);
             }
         }
