@@ -1,4 +1,4 @@
-//! Alchemy Prices provider for history beyond CoinGecko's 365-day cap.
+﻿//! Alchemy Prices provider for history beyond CoinGecko's 365-day cap.
 
 use std::time::Duration;
 
@@ -122,6 +122,7 @@ fn snippet(bytes: &[u8]) -> String {
 
 pub async fn historical_range(
     client: &HttpClient,
+    base: &str,
     key: &str,
     target: &AlchemyTarget,
     start: DateTime<Utc>,
@@ -134,7 +135,7 @@ pub async fn historical_range(
             signup_url: "https://dashboard.alchemy.com/signup",
         });
     }
-    let url = format!("{BASE}/{key}/tokens/historical");
+    let url = format!("{base}/{key}/tokens/historical");
     let mut series = TimeSeries::new(Vec::new());
     for (window_start, window_end) in windows(start, end)? {
         let body = body_for(target, window_start, window_end);
@@ -155,3 +156,4 @@ pub async fn historical_range(
     }
     Ok(series)
 }
+

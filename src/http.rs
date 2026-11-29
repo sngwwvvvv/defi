@@ -1,4 +1,4 @@
-//! The single HTTP path every provider goes through: timeouts, retries,
+﻿//! The single HTTP path every provider goes through: timeouts, retries,
 //! rate limiting, caching, and vendor error classification.
 
 use std::hash::{Hash, Hasher};
@@ -69,7 +69,7 @@ impl HttpClient {
         url: &str,
         query: &[(&str, String)],
     ) -> Result<T, Error> {
-        let bytes = self.execute(provider, Method::GET, url, query, None).await?;
+        let bytes = self.execute(provider, Method::GET, url, query, &[], None).await?;
         parse_json(provider, &bytes)
     }
 
@@ -84,7 +84,7 @@ impl HttpClient {
         if let Some(bytes) = self.cached(&key) {
             return parse_json(provider, &bytes);
         }
-        let bytes = self.execute(provider, Method::GET, url, query, None).await?;
+        let bytes = self.execute(provider, Method::GET, url, query, &[], None).await?;
         self.store(&key, &bytes, ttl);
         parse_json(provider, &bytes)
     }
@@ -94,7 +94,34 @@ impl HttpClient {
         provider: Provider,
         url: &str,
     ) -> Result<Vec<u8>, Error> {
-        self.execute(provider, Method::GET, url, &[], None).await
+        self.execute(provider, Method::GET, url, &[], &[], None).await
+    }
+
+    /// GET with extra headers and an optional cache TTL. Used by DexPaprika,
+    /// whose free key travels in a bare `Authorization` header.
+    pub async fn get_json_with<T: DeserializeOwned>(
+        &self,
+        provider: Provider,
+        url: &str,
+        query: &[(&str, String)],
+        headers: &[(&str, String)],
+        ttl: Option<Duration>,
+    ) -> Result<T, Error> {
+        let key = cache_key_with_headers(provider, "GET", url, query, headers);
+        if let Some(ttl) = ttl {
+            if let Some(bytes) = self.cached(&key) {
+                return parse_json(provider, &bytes);
+            }
+            let bytes = self
+                .execute(provider, Method::GET, url, query, headers, None)
+                .await?;
+            self.store(&key, &bytes, ttl);
+            return parse_json(provider, &bytes);
+        }
+        let bytes = self
+            .execute(provider, Method::GET, url, query, headers, None)
+            .await?;
+        parse_json(provider, &bytes)
     }
 
     pub async fn post_json<T: DeserializeOwned, B: Serialize + ?Sized>(
@@ -106,7 +133,7 @@ impl HttpClient {
         let bytes = serde_json::to_vec(body)
             .map_err(|e| Error::Config(format!("request body: {e}")))?;
         let raw = self
-            .execute(provider, Method::POST, url, &[], Some(bytes))
+            .execute(provider, Method::POST, url, &[], &[], Some(bytes))
             .await?;
         parse_json(provider, &raw)
     }
@@ -125,7 +152,7 @@ impl HttpClient {
             return parse_json(provider, &cached);
         }
         let raw = self
-            .execute(provider, Method::POST, url, &[], Some(bytes))
+            .execute(provider, Method::POST, url, &[], &[], Some(bytes))
             .await?;
         self.store(&key, &raw, ttl);
         parse_json(provider, &raw)
@@ -138,7 +165,7 @@ impl HttpClient {
         body: &[u8],
     ) -> Result<T, Error> {
         let raw = self
-            .execute(provider, Method::POST, url, &[], Some(body.to_vec()))
+            .execute(provider, Method::POST, url, &[], &[], Some(body.to_vec()))
             .await?;
         parse_json(provider, &raw)
     }
@@ -159,6 +186,7 @@ impl HttpClient {
         method: Method,
         url: &str,
         query: &[(&str, String)],
+        headers: &[(&str, String)],
         body: Option<Vec<u8>>,
     ) -> Result<Vec<u8>, Error> {
         let mut attempt = 0u32;
@@ -169,6 +197,9 @@ impl HttpClient {
             let mut request = self.client.request(method.clone(), url);
             if !query.is_empty() {
                 request = request.query(query);
+            }
+            for (name, value) in headers {
+                request = request.header(*name, value);
             }
             if let Some(raw) = body.as_ref() {
                 request = request
@@ -254,6 +285,12 @@ impl HttpClient {
             {
                 return Ok(bytes);
             }
+            if status == 402 {
+                return Err(Error::QuotaExceeded {
+                    provider: provider.as_str(),
+                    message: envelope_message(&bytes).unwrap_or_else(|| snippet(&bytes)),
+                });
+            }
             if status == 404 {
                 return Err(Error::NotFound {
                     kind: "http",
@@ -272,7 +309,7 @@ impl HttpClient {
     fn backoff(&self, attempt: u32) -> Duration {
         let factor = 2u32.saturating_pow(attempt.min(6));
         let base = self.config.backoff_base.saturating_mul(factor);
-        // ±20% jitter from the sub-second clock; good enough to spread retries.
+        // 짹20% jitter from the sub-second clock; good enough to spread retries.
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
@@ -312,6 +349,25 @@ fn cache_key(
     key
 }
 
+fn cache_key_with_headers(
+    provider: Provider,
+    method: &str,
+    url: &str,
+    query: &[(&str, String)],
+    headers: &[(&str, String)],
+) -> String {
+    let mut key = cache_key(provider, method, url, query, None);
+    if !headers.is_empty() {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for (name, value) in headers {
+            name.hash(&mut hasher);
+            value.hash(&mut hasher);
+        }
+        key.push_str(&format!("|h={:016x}", hasher.finish()));
+    }
+    key
+}
+
 fn retry_after_from_body(bytes: &[u8]) -> Option<Duration> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     value
@@ -343,6 +399,9 @@ fn parse_json<T: DeserializeOwned>(provider: Provider, bytes: &[u8]) -> Result<T
 fn envelope_message(bytes: &[u8]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     if let Some(error) = value.get("error") {
+        if let Some(message) = value.get("message").and_then(|m| m.as_str()) {
+            return Some(message.to_string());
+        }
         if let Some(message) = error.as_str() {
             return Some(message.to_string());
         }
@@ -369,3 +428,5 @@ fn snippet(bytes: &[u8]) -> String {
     let end = bytes.len().min(200);
     String::from_utf8_lossy(&bytes[..end]).to_string()
 }
+
+

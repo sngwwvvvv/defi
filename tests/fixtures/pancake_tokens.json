@@ -1,0 +1,44 @@
+{
+  "name": "PancakeSwap Extended",
+  "timestamp": "2026-11-24T00:00:00.000Z",
+  "version": { "major": 1, "minor": 0, "patch": 0 },
+  "tokens": [
+    {
+      "name": "PancakeSwap Token",
+      "symbol": "CAKE",
+      "address": "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82",
+      "chainId": 56,
+      "decimals": 18,
+      "logoURI": ""
+    },
+    {
+      "name": "Wrapped BNB",
+      "symbol": "WBNB",
+      "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+      "chainId": 56,
+      "decimals": 18,
+      "logoURI": ""
+    },
+    {
+      "name": "Dexe",
+      "symbol": "DEXE",
+      "address": "0x1111111111111111111111111111111111111111",
+      "chainId": 56,
+      "decimals": 18
+    },
+    {
+      "name": "Dexe old",
+      "symbol": "DEXE",
+      "address": "0x2222222222222222222222222222222222222222",
+      "chainId": 56,
+      "decimals": 18
+    },
+    {
+      "name": "Ethereum Cake",
+      "symbol": "CAKE",
+      "address": "0x3333333333333333333333333333333333333333",
+      "chainId": 1,
+      "decimals": 18
+    }
+  ]
+}

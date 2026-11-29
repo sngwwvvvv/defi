@@ -2,4 +2,6 @@
 
 pub mod alchemy;
 pub mod coingecko;
+pub mod dexpaprika;
 pub mod llama;
+pub mod pancakeswap;

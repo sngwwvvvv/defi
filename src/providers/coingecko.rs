@@ -1,4 +1,4 @@
-//! CoinGecko provider: spot prices, coin lists, markets, and <=365d history.
+﻿//! CoinGecko provider: spot prices, coin lists, markets, and <=365d history.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -177,6 +177,7 @@ pub fn parse_chart(bytes: &[u8]) -> Result<TimeSeries, Error> {
 
 pub async fn price(
     client: &HttpClient,
+    base: &str,
     ids: &[CoinId],
     vs: &[Currency],
 ) -> Result<Vec<Quote>, Error> {
@@ -198,7 +199,7 @@ pub async fn price(
     let raw: BTreeMap<String, BTreeMap<String, f64>> = client
         .get_json_cached(
             Provider::CoinGecko,
-            &format!("{BASE}/simple/price"),
+            &format!("{base}/simple/price"),
             &[("ids", id_list), ("vs_currencies", vs_list)],
             TTL_PRICE,
         )
@@ -217,11 +218,11 @@ pub async fn price(
     Ok(quotes)
 }
 
-pub async fn coin_ids(client: &HttpClient) -> Result<Vec<CoinListing>, Error> {
+pub async fn coin_ids(client: &HttpClient, base: &str) -> Result<Vec<CoinListing>, Error> {
     client
         .get_json_cached(
             Provider::CoinGecko,
-            &format!("{BASE}/coins/list"),
+            &format!("{base}/coins/list"),
             &[("include_platform", "true".to_string())],
             TTL_LIST,
         )
@@ -230,6 +231,7 @@ pub async fn coin_ids(client: &HttpClient) -> Result<Vec<CoinListing>, Error> {
 
 pub async fn coin_markets(
     client: &HttpClient,
+    base: &str,
     page: u32,
     per_page: u32,
 ) -> Result<Vec<CoinMarket>, Error> {
@@ -241,7 +243,7 @@ pub async fn coin_markets(
     client
         .get_json_cached(
             Provider::CoinGecko,
-            &format!("{BASE}/coins/markets"),
+            &format!("{base}/coins/markets"),
             &[
                 ("vs_currency", "usd".to_string()),
                 ("order", "market_cap_desc".to_string()),
@@ -255,12 +257,13 @@ pub async fn coin_markets(
 
 pub async fn exchange_markets(
     client: &HttpClient,
+    base: &str,
     id: &CoinId,
 ) -> Result<Vec<MarketRow>, Error> {
     let raw: RawTickers = client
         .get_json_cached(
             Provider::CoinGecko,
-            &format!("{BASE}/coins/{}/tickers", id.as_str()),
+            &format!("{base}/coins/{}/tickers", id.as_str()),
             &[],
             TTL_MARKETS,
         )
@@ -285,6 +288,7 @@ pub async fn exchange_markets(
 
 pub async fn history(
     client: &HttpClient,
+    base: &str,
     id: &CoinId,
     vs: &Currency,
     days: u32,
@@ -297,7 +301,7 @@ pub async fn history(
     let raw: RawChart = client
         .get_json_cached(
             Provider::CoinGecko,
-            &format!("{BASE}/coins/{}/market_chart", id.as_str()),
+            &format!("{base}/coins/{}/market_chart", id.as_str()),
             &[
                 ("vs_currency", vs.as_str().to_string()),
                 ("days", days.to_string()),
@@ -315,3 +319,4 @@ pub async fn history(
     }
     Ok(TimeSeries::new(points))
 }
+

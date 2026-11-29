@@ -1,4 +1,4 @@
-//! DefiLlama provider: protocol TVL, chain TVL, and token prices.
+﻿//! DefiLlama provider: protocol TVL, chain TVL, and token prices.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -202,17 +202,17 @@ fn points_from_raw(raw: Vec<RawPoint>) -> Result<Vec<Point>, Error> {
     Ok(points)
 }
 
-pub async fn protocols(client: &HttpClient) -> Result<Vec<Protocol>, Error> {
+pub async fn protocols(client: &HttpClient, base: &str) -> Result<Vec<Protocol>, Error> {
     client
-        .get_json_cached(Provider::Llama, &format!("{BASE}/protocols"), &[], TTL_TVL)
+        .get_json_cached(Provider::Llama, &format!("{base}/protocols"), &[], TTL_TVL)
         .await
 }
 
-pub async fn protocol(client: &HttpClient, slug: &str) -> Result<ProtocolDetail, Error> {
+pub async fn protocol(client: &HttpClient, base: &str, slug: &str) -> Result<ProtocolDetail, Error> {
     let raw: RawProtocolDetail = client
         .get_json_cached(
             Provider::Llama,
-            &format!("{BASE}/protocol/{slug}"),
+            &format!("{base}/protocol/{slug}"),
             &[],
             TTL_TVL,
         )
@@ -220,13 +220,13 @@ pub async fn protocol(client: &HttpClient, slug: &str) -> Result<ProtocolDetail,
     raw.into_detail()
 }
 
-pub async fn chain_tvl(client: &HttpClient, chain: Option<&str>) -> Result<TimeSeries, Error> {
+pub async fn chain_tvl(client: &HttpClient, base: &str, chain: Option<&str>) -> Result<TimeSeries, Error> {
     let raw: Vec<RawChainTvlPoint> = match chain {
         Some(chain) => {
             client
                 .get_json_cached(
                     Provider::Llama,
-                    &format!("{BASE}/v2/historicalChainTvl/{chain}"),
+                    &format!("{base}/v2/historicalChainTvl/{chain}"),
                     &[],
                     TTL_TVL,
                 )
@@ -236,7 +236,7 @@ pub async fn chain_tvl(client: &HttpClient, chain: Option<&str>) -> Result<TimeS
             client
                 .get_json_cached(
                     Provider::Llama,
-                    &format!("{BASE}/v2/historicalChainTvl"),
+                    &format!("{base}/v2/historicalChainTvl"),
                     &[],
                     TTL_TVL,
                 )
@@ -250,15 +250,16 @@ pub async fn chain_tvl(client: &HttpClient, chain: Option<&str>) -> Result<TimeS
     Ok(TimeSeries::new(points))
 }
 
-pub async fn legacy_charts(client: &HttpClient) -> Result<TimeSeries, Error> {
+pub async fn legacy_charts(client: &HttpClient, base: &str) -> Result<TimeSeries, Error> {
     let raw: Vec<RawPoint> = client
-        .get_json_cached(Provider::Llama, &format!("{BASE}/charts"), &[], TTL_TVL)
+        .get_json_cached(Provider::Llama, &format!("{base}/charts"), &[], TTL_TVL)
         .await?;
     Ok(TimeSeries::new(points_from_raw(raw)?))
 }
 
 pub async fn prices(
     client: &HttpClient,
+    base: &str,
     keys: &[String],
 ) -> Result<HashMap<String, PricePoint>, Error> {
     if keys.is_empty() {
@@ -268,10 +269,11 @@ pub async fn prices(
     let raw: RawPrices = client
         .get_json_cached(
             Provider::Llama,
-            &format!("{COINS_BASE}/prices/current/{joined}"),
+            &format!("{base}/prices/current/{joined}"),
             &[],
             TTL_PRICE,
         )
         .await?;
     Ok(raw.coins)
 }
+

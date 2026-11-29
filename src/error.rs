@@ -82,6 +82,12 @@ pub enum Error {
         message: String,
     },
 
+    #[error("{provider}: quota exhausted: {message}")]
+    QuotaExceeded {
+        provider: &'static str,
+        message: String,
+    },
+
     #[error("configuration: {0}")]
     Config(String),
 
