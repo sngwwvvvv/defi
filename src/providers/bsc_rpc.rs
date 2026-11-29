@@ -175,10 +175,15 @@ pub async fn rpc_batch(
 
     let mut last = None;
     for rpc in rpcs {
-        match client
-            .post_json_raw::<Value>(Provider::BscRpc, rpc, &body)
-            .await
-        {
+        let batch_result = match client.post_bytes(Provider::BscRpc, rpc, &body).await {
+            Ok(bytes) => serde_json::from_slice::<Value>(&bytes).map_err(|source| Error::Decode {
+                provider: PROVIDER,
+                source,
+                snippet: String::from_utf8_lossy(&bytes[..bytes.len().min(200)]).to_string(),
+            }),
+            Err(err) => Err(err),
+        };
+        match batch_result {
             Ok(Value::Array(items)) => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {

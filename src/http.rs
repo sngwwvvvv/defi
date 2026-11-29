@@ -89,12 +89,25 @@ impl HttpClient {
         let bytes = self
             .execute(provider, Method::GET, url, query, &[], None)
             .await?;
+        let parsed = parse_json(provider, &bytes)?;
         self.store(&key, &bytes, ttl);
-        parse_json(provider, &bytes)
+        Ok(parsed)
     }
 
     pub async fn get_bytes(&self, provider: Provider, url: &str) -> Result<Vec<u8>, Error> {
         self.execute(provider, Method::GET, url, &[], &[], None)
+            .await
+    }
+
+    /// POST raw bytes with no JSON classification. JSON-RPC callers inspect
+    /// protocol-level `error` objects themselves.
+    pub async fn post_bytes(
+        &self,
+        provider: Provider,
+        url: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        self.execute(provider, Method::POST, url, &[], &[], Some(body.to_vec()))
             .await
     }
 
@@ -116,8 +129,9 @@ impl HttpClient {
             let bytes = self
                 .execute(provider, Method::GET, url, query, headers, None)
                 .await?;
+            let parsed = parse_json(provider, &bytes)?;
             self.store(&key, &bytes, ttl);
-            return parse_json(provider, &bytes);
+            return Ok(parsed);
         }
         let bytes = self
             .execute(provider, Method::GET, url, query, headers, None)
@@ -155,8 +169,9 @@ impl HttpClient {
         let raw = self
             .execute(provider, Method::POST, url, &[], &[], Some(bytes))
             .await?;
+        let parsed = parse_json(provider, &raw)?;
         self.store(&key, &raw, ttl);
-        parse_json(provider, &raw)
+        Ok(parsed)
     }
 
     pub async fn post_json_raw<T: DeserializeOwned>(
@@ -310,7 +325,7 @@ impl HttpClient {
     fn backoff(&self, attempt: u32) -> Duration {
         let factor = 2u32.saturating_pow(attempt.min(6));
         let base = self.config.backoff_base.saturating_mul(factor);
-        // 짹20% jitter from the sub-second clock; good enough to spread retries.
+        // 吏?0% jitter from the sub-second clock; good enough to spread retries.
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
@@ -378,22 +393,30 @@ fn retry_after_from_body(bytes: &[u8]) -> Option<Duration> {
 }
 
 fn parse_json<T: DeserializeOwned>(provider: Provider, bytes: &[u8]) -> Result<T, Error> {
-    match serde_json::from_slice::<T>(bytes) {
-        Ok(value) => Ok(value),
-        Err(source) => {
-            if let Some(message) = envelope_message(bytes) {
-                return Err(Error::Api {
-                    provider: provider.as_str(),
-                    message,
-                });
-            }
-            Err(Error::Decode {
-                provider: provider.as_str(),
-                source,
-                snippet: snippet(bytes),
-            })
-        }
+    if let Some(message) = top_level_error(bytes) {
+        return Err(Error::Api {
+            provider: provider.as_str(),
+            message,
+        });
     }
+    serde_json::from_slice::<T>(bytes).map_err(|source| Error::Decode {
+        provider: provider.as_str(),
+        source,
+        snippet: snippet(bytes),
+    })
+}
+
+/// Vendors that answer 200 with an error envelope. Scanning the first 4 KiB
+/// keeps 10-70 MB payloads from being parsed twice.
+fn top_level_error(bytes: &[u8]) -> Option<String> {
+    let head = &bytes[..bytes.len().min(4096)];
+    let marker = head.windows(7).any(|window| window == b"\"error\"")
+        || head.windows(8).any(|window| window == b"\"errors\"")
+        || head.windows(8).any(|window| window == b"\"status\"");
+    if !marker {
+        return None;
+    }
+    envelope_message(bytes)
 }
 
 /// Vendors that answer HTTP 200 with an error envelope.

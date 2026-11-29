@@ -78,7 +78,8 @@ key, `4` rate limited after retries.
 - Token symbols are resolved only against PancakeSwap's curated token list.
   Duplicate symbols (for example `DEXE`) return the candidate addresses instead
   of picking one.
-- `--format csv` is available for time series only.
+- `--format csv` is available for time series and list commands; single-object
+  commands and the calculators use `--format json` or `text`.
 
 ## Data sources and terms
 

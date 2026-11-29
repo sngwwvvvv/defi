@@ -13,7 +13,7 @@ use defi::providers::dexpaprika::{DexFilter, PoolFilter};
 use defi::providers::llama::PricePoint;
 use defi::providers::pancakeswap::TokenQuery;
 use defi::ratelimit::Provider as RateProvider;
-use defi::types::{Address, Pct, Ratio, TimeSeries};
+use defi::types::{Address, CoinId, Currency, Pct, Ratio, TimeSeries};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum OutputFormat {
@@ -37,7 +37,12 @@ enum ProviderArg {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "defi", version, about = "Type-safe DeFi analytics")]
+#[command(
+    name = "defi",
+    version,
+    about = "Type-safe DeFi analytics",
+    allow_negative_numbers = true
+)]
 struct Cli {
     #[arg(long, global = true, value_enum, default_value = "text")]
     format: OutputFormat,
@@ -73,17 +78,17 @@ enum Command {
     Compare {
         #[arg(long)]
         days: u32,
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
         var_a: f64,
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
         var_b: f64,
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
         rw_a: f64,
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
         rw_b: f64,
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
         rw_ab: f64,
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
         fees_ab: f64,
     },
     /// List DeFi protocols with current TVL
@@ -134,6 +139,8 @@ enum Command {
         coin_id: String,
         #[arg(long, default_value_t = 365)]
         days: u32,
+        #[arg(long, default_value = "usd")]
+        vs: String,
         #[arg(long, value_enum, default_value = "auto")]
         provider: ProviderArg,
         #[arg(long)]
@@ -175,16 +182,19 @@ enum Command {
         base: String,
         #[arg(long)]
         quote: String,
-        #[arg(long, default_value_t = 100.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 100.0)]
         value: f64,
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
         base_pct: f64,
-        #[arg(long, default_value_t = 0.0)]
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0.0)]
         quote_pct: f64,
         #[arg(long, default_value_t = 100)]
         steps: usize,
         #[arg(long)]
         grid: Option<PathBuf>,
+        /// Write a PNG heatmap (needs --features plot)
+        #[arg(long)]
+        png: Option<PathBuf>,
     },
 }
 
@@ -207,10 +217,12 @@ async fn run(cli: Cli) -> Result<(), Error> {
     match &cli.command {
         Command::Iloss { ratio } => {
             let pct = impermanent_loss(Ratio::new(*ratio)?);
-            if cli.format == OutputFormat::Json {
-                print_json(&serde_json::json!({ "iloss": pct.get() }))?;
-            } else {
-                println!("{pct}");
+            match cli.format {
+                OutputFormat::Csv => return Err(csv_unsupported()),
+                OutputFormat::Json => {
+                    print_json(&serde_json::json!({ "iloss": pct.get() }))?;
+                }
+                OutputFormat::Text => println!("{pct}"),
             }
             return Ok(());
         }
@@ -232,22 +244,31 @@ async fn run(cli: Cli) -> Result<(), Error> {
                 rw_pool_ab: Pct::from_percent(*rw_ab),
                 fees_ab: Pct::from_percent(*fees_ab),
             });
-            if cli.format == OutputFormat::Json {
-                print_json(&result)?;
-            } else {
-                println!("buy_hold {}", result.buy_hold);
-                println!("stake    {}", result.stake);
-                println!("farm     {}", result.farm);
-                println!("best     {:?}", result.best);
+            match cli.format {
+                OutputFormat::Csv => return Err(csv_unsupported()),
+                OutputFormat::Json => print_json(&result)?,
+                OutputFormat::Text => {
+                    println!("buy_hold {}", result.buy_hold);
+                    println!("stake    {}", result.stake);
+                    println!("farm     {}", result.farm);
+                    println!("best     {:?}", result.best);
+                }
             }
             return Ok(());
         }
         _ => {}
     }
 
+    if matches!(&cli.command, Command::IlossSurface { steps, .. } if !(1..=1000).contains(steps)) {
+        return Err(Error::Config(
+            "surface: steps must be in 1..=1000".to_string(),
+        ));
+    }
+
     let mut config = Config::from_env();
     config.http.total_timeout = Duration::from_secs(cli.timeout);
-    if cli.no_cache || cli.refresh {
+    config.refresh = cli.refresh;
+    if cli.no_cache {
         config.cache.enabled = false;
     }
     apply_rate_limits(&mut config, &cli.rate_limit)?;
@@ -255,9 +276,6 @@ async fn run(cli: Cli) -> Result<(), Error> {
 
     match cli.command {
         Command::Protocols { chain, sort, top } => {
-            if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
-            }
             let mut rows = defi.protocols().await?;
             if let Some(chain) = chain.as_deref() {
                 rows.retain(|protocol| {
@@ -277,11 +295,26 @@ async fn run(cli: Cli) -> Result<(), Error> {
             if let Some(top) = top {
                 rows.truncate(top);
             }
-            print_json(&rows)
+            match cli.format {
+                OutputFormat::Csv => print_csv(
+                    &["name", "chain", "category", "tvl", "mcap"],
+                    rows.iter().map(|row| {
+                        vec![
+                            row.name.clone(),
+                            row.chain.clone().unwrap_or_default(),
+                            row.category.clone().unwrap_or_default(),
+                            csv_num(row.tvl),
+                            csv_num(row.mcap),
+                        ]
+                    }),
+                ),
+                _ => print_json(&rows)?,
+            }
+            Ok(())
         }
         Command::Protocol { slug } => {
             if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
+                return Err(csv_unsupported());
             }
             print_json(&defi.protocol(&slug).await?)
         }
@@ -301,55 +334,114 @@ async fn run(cli: Cli) -> Result<(), Error> {
             }
         }
         Command::Price { ids, vs } => {
-            if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
-            }
             let ids: Vec<_> = ids
                 .split(',')
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
-                .map(defi::types::CoinId::new)
+                .map(CoinId::new)
                 .collect();
             let vs: Vec<_> = vs
                 .split(',')
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
-                .map(defi::types::Currency::new)
+                .map(Currency::new)
                 .collect();
-            print_json(&defi.price(&ids, &vs).await?)
+            let quotes = defi.price(&ids, &vs).await?;
+            match cli.format {
+                OutputFormat::Csv => print_csv(
+                    &["coin", "currency", "price", "provider"],
+                    quotes.iter().map(|quote| {
+                        vec![
+                            quote.coin.to_string(),
+                            quote.currency.to_string(),
+                            quote.price.to_string(),
+                            quote.provider.clone(),
+                        ]
+                    }),
+                ),
+                _ => print_json(&quotes)?,
+            }
+            Ok(())
         }
         Command::CoinMarkets { page, per_page } => {
-            if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
+            let rows = defi.coin_markets(page, per_page).await?;
+            match cli.format {
+                OutputFormat::Csv => print_csv(
+                    &[
+                        "id",
+                        "symbol",
+                        "name",
+                        "current_price",
+                        "market_cap",
+                        "total_volume",
+                    ],
+                    rows.iter().map(|row| {
+                        vec![
+                            row.id.to_string(),
+                            row.symbol.clone(),
+                            row.name.clone(),
+                            csv_num(row.current_price),
+                            csv_num(row.market_cap),
+                            csv_num(row.total_volume),
+                        ]
+                    }),
+                ),
+                _ => print_json(&rows)?,
             }
-            print_json(&defi.coin_markets(page, per_page).await?)
+            Ok(())
         }
         Command::CoinIds => {
-            if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
+            let rows = defi.coin_ids().await?;
+            match cli.format {
+                OutputFormat::Csv => print_csv(
+                    &["id", "symbol", "name"],
+                    rows.iter()
+                        .map(|row| vec![row.id.to_string(), row.symbol.clone(), row.name.clone()]),
+                ),
+                _ => print_json(&rows)?,
             }
-            print_json(&defi.coin_ids().await?)
+            Ok(())
         }
         Command::Markets { coin_id } => {
-            if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
+            let rows = defi.exchange_markets(&CoinId::new(coin_id)).await?;
+            match cli.format {
+                OutputFormat::Csv => print_csv(
+                    &[
+                        "exchange",
+                        "base",
+                        "target",
+                        "last",
+                        "volume_usd",
+                        "price_usd",
+                        "trust_score",
+                    ],
+                    rows.iter().map(|row| {
+                        vec![
+                            row.exchange.clone(),
+                            row.base.clone(),
+                            row.target.clone(),
+                            row.last.to_string(),
+                            csv_num(row.volume_usd),
+                            csv_num(row.price_usd),
+                            row.trust_score.clone().unwrap_or_default(),
+                        ]
+                    }),
+                ),
+                _ => print_json(&rows)?,
             }
-            print_json(
-                &defi
-                    .exchange_markets(&defi::types::CoinId::new(coin_id))
-                    .await?,
-            )
+            Ok(())
         }
         Command::History {
             coin_id,
             days,
+            vs,
             provider,
             symbol,
             network,
             address,
             png,
         } => {
-            let mut request = HistoryRequest::new(coin_id, "usd", days);
+            let mut request = HistoryRequest::new(coin_id, vs, days);
             request.provider = match provider {
                 ProviderArg::Auto => HistoryProvider::Auto,
                 ProviderArg::CoinGecko => HistoryProvider::CoinGecko,
@@ -374,27 +466,69 @@ async fn run(cli: Cli) -> Result<(), Error> {
             }
         }
         Command::DexTokens { dex, limit, all } => {
-            if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
+            let rows = defi.dex_tokens(&DexFilter { dex, limit }, all).await?;
+            match cli.format {
+                OutputFormat::Csv => print_csv(
+                    &[
+                        "address",
+                        "symbol",
+                        "price_usd",
+                        "liquidity_usd",
+                        "volume_usd_24h",
+                    ],
+                    rows.iter().map(|row| {
+                        vec![
+                            row.address.to_string(),
+                            row.symbol.clone().unwrap_or_default(),
+                            csv_num(row.price_usd),
+                            csv_num(row.liquidity_usd),
+                            csv_num(row.volume_usd_24h),
+                        ]
+                    }),
+                ),
+                _ => print_json(&rows)?,
             }
-            print_json(&defi.dex_tokens(&DexFilter { dex, limit }, all).await?)
+            Ok(())
         }
         Command::DexPools { dex, limit, all } => {
-            if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
+            let rows = defi.dex_pools(&PoolFilter { dex, limit }, all).await?;
+            match cli.format {
+                OutputFormat::Csv => print_csv(
+                    &[
+                        "pool_address",
+                        "dex",
+                        "base",
+                        "quote",
+                        "price_usd",
+                        "liquidity_usd",
+                        "volume_usd_24h",
+                    ],
+                    rows.iter().map(|row| {
+                        vec![
+                            row.pool_address.to_string(),
+                            row.dex.clone(),
+                            row.base.to_string(),
+                            row.quote.to_string(),
+                            csv_num(row.price_usd),
+                            csv_num(row.liquidity_usd),
+                            csv_num(row.volume_usd_24h),
+                        ]
+                    }),
+                ),
+                _ => print_json(&rows)?,
             }
-            print_json(&defi.dex_pools(&PoolFilter { dex, limit }, all).await?)
+            Ok(())
         }
         Command::DexToken { input } => {
             if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
+                return Err(csv_unsupported());
             }
             let address = resolve_address(&defi, &input).await?;
             print_json(&defi.dex_token(&address).await?)
         }
         Command::DexPair { base, quote } => {
             if cli.format == OutputFormat::Csv {
-                return Err(csv_only_for_series());
+                return Err(csv_unsupported());
             }
             let base = resolve_address(&defi, &base).await?;
             let quote = resolve_address(&defi, &quote).await?;
@@ -408,7 +542,11 @@ async fn run(cli: Cli) -> Result<(), Error> {
             quote_pct,
             steps,
             grid,
+            png,
         } => {
+            if cli.format == OutputFormat::Csv {
+                return Err(csv_unsupported());
+            }
             let base = resolve_address(&defi, &base).await?;
             let quote = resolve_address(&defi, &quote).await?;
             let key_base = format!("bsc:{base}");
@@ -429,8 +567,9 @@ async fn run(cli: Cli) -> Result<(), Error> {
                 spot_base,
                 spot_quote,
             )?;
-            match grid {
-                Some(path) => {
+            match (png, grid) {
+                (Some(path), _) => write_surface_png(&surface, &path),
+                (None, Some(path)) => {
                     let mut text =
                         String::from("price_base_usd,price_quote_usd,ratio,il_pct,lp_value_usd\n");
                     for point in &surface.grid {
@@ -446,15 +585,37 @@ async fn run(cli: Cli) -> Result<(), Error> {
                     std::fs::write(path, text)?;
                     Ok(())
                 }
-                None => print_json(&surface.point),
+                (None, None) => print_json(&surface.point),
             }
         }
         Command::Iloss { .. } | Command::Compare { .. } => Ok(()),
     }
 }
 
-fn csv_only_for_series() -> Error {
-    Error::Config("--format csv is only available for time series".to_string())
+fn csv_unsupported() -> Error {
+    Error::Usage(
+        "--format csv is not available for this command; use --format json or --grid".to_string(),
+    )
+}
+
+fn csv_field(value: &str) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn csv_num(value: Option<f64>) -> String {
+    value.map(|number| number.to_string()).unwrap_or_default()
+}
+
+fn print_csv(headers: &[&str], rows: impl IntoIterator<Item = Vec<String>>) {
+    println!("{}", headers.join(","));
+    for row in rows {
+        let line: Vec<String> = row.iter().map(|field| csv_field(field)).collect();
+        println!("{}", line.join(","));
+    }
 }
 
 fn print_json<T: Serialize>(value: &T) -> Result<(), Error> {
@@ -500,32 +661,6 @@ async fn resolve_address(defi: &Defi, input: &str) -> Result<Address, Error> {
     Ok(token.address)
 }
 
-fn apply_rate_limits(config: &mut Config, entries: &[String]) -> Result<(), Error> {
-    for entry in entries {
-        let (name, max) = entry.split_once('=').ok_or_else(|| {
-            Error::Config(format!("--rate-limit expects provider=N, got {entry:?}"))
-        })?;
-        let provider = match name {
-            "llama" => RateProvider::Llama,
-            "coingecko" => RateProvider::CoinGecko,
-            "alchemy" => RateProvider::Alchemy,
-            "dexpaprika" => RateProvider::DexPaprika,
-            "pancakeswap_static" => RateProvider::PancakeStatic,
-            "bsc_rpc" => RateProvider::BscRpc,
-            other => {
-                return Err(Error::Config(format!(
-                    "unknown provider in --rate-limit: {other:?}"
-                )))
-            }
-        };
-        let max: u32 = max
-            .parse()
-            .map_err(|_| Error::Config(format!("--rate-limit needs a number, got {max:?}")))?;
-        config.limits.set(provider, max, Duration::from_secs(60));
-    }
-    Ok(())
-}
-
 fn write_line_png(series: &TimeSeries, path: &std::path::Path) -> Result<(), Error> {
     #[cfg(feature = "plot")]
     {
@@ -538,4 +673,44 @@ fn write_line_png(series: &TimeSeries, path: &std::path::Path) -> Result<(), Err
             "--png needs a build with --features plot".to_string(),
         ))
     }
+}
+
+fn write_surface_png(surface: &defi::math::Surface, path: &std::path::Path) -> Result<(), Error> {
+    #[cfg(feature = "plot")]
+    {
+        defi::plot::write_surface_heatmap_png(surface, path)
+    }
+    #[cfg(not(feature = "plot"))]
+    {
+        let _ = (surface, path);
+        Err(Error::Config(
+            "--png needs a build with --features plot".to_string(),
+        ))
+    }
+}
+
+fn apply_rate_limits(config: &mut Config, entries: &[String]) -> Result<(), Error> {
+    for entry in entries {
+        let (name, max) = entry.split_once('=').ok_or_else(|| {
+            Error::Usage(format!("--rate-limit expects provider=N, got {entry:?}"))
+        })?;
+        let provider = match name {
+            "llama" => RateProvider::Llama,
+            "coingecko" => RateProvider::CoinGecko,
+            "alchemy" => RateProvider::Alchemy,
+            "dexpaprika" => RateProvider::DexPaprika,
+            "pancakeswap_static" => RateProvider::PancakeStatic,
+            "bsc_rpc" => RateProvider::BscRpc,
+            other => {
+                return Err(Error::Usage(format!(
+                    "unknown provider in --rate-limit: {other:?}"
+                )))
+            }
+        };
+        let max: u32 = max
+            .parse()
+            .map_err(|_| Error::Usage(format!("--rate-limit needs a number, got {max:?}")))?;
+        config.limits.set(provider, max, Duration::from_secs(60));
+    }
+    Ok(())
 }

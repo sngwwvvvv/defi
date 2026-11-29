@@ -49,6 +49,7 @@ pub struct Config {
     pub keys: Keys,
     pub limits: Limits,
     pub base: BaseUrls,
+    pub refresh: bool,
 }
 
 impl Config {

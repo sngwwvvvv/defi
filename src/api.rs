@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::{Datelike, Duration as ChronoDuration, TimeZone, Utc};
 
 use crate::cache::Cache;
 use crate::config::{BaseUrls, Config, Keys};
@@ -69,6 +69,7 @@ impl Defi {
     pub fn new(config: Config) -> Result<Self, Error> {
         let cache = Cache::open(config.cache);
         cache.clear_expired();
+        cache.set_refresh(config.refresh);
         let http = HttpClient::new(
             config.http,
             RateLimiter::new(config.limits),
@@ -134,6 +135,7 @@ impl Defi {
         };
 
         if provider == HistoryProvider::CoinGecko {
+            tracing::info!(provider = "coingecko", "history request");
             return coingecko::history(
                 &self.http,
                 &self.base.coingecko,
@@ -157,11 +159,16 @@ impl Defi {
                 request.days
             )));
         }
-        let key = self.keys.alchemy.as_deref().ok_or(Error::MissingApiKey {
-            provider: "alchemy",
-            env_var: "ALCHEMY_API_KEY",
-            signup_url: "https://dashboard.alchemy.com/signup",
-        })?;
+        let key = self
+            .keys
+            .alchemy
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .ok_or(Error::MissingApiKey {
+                provider: "alchemy",
+                env_var: "ALCHEMY_API_KEY",
+                signup_url: "https://dashboard.alchemy.com/signup",
+            })?;
 
         let listings = if request.override_symbol.is_some() || request.override_contract.is_some() {
             Vec::new()
@@ -177,8 +184,14 @@ impl Defi {
                 .as_ref()
                 .map(|(network, address)| (network.as_str(), address)),
         )?;
-        let end = Utc::now();
+        // Align to UTC midnight so window bodies are stable and cacheable.
+        let now = Utc::now();
+        let end = Utc
+            .with_ymd_and_hms(now.year(), now.month(), now.day(), 0, 0, 0)
+            .single()
+            .unwrap_or(now);
         let start = end - ChronoDuration::days(i64::from(request.days));
+        tracing::info!(provider = "alchemy", "history request");
         alchemy::historical_range(&self.http, &self.base.alchemy, key, &target, start, end).await
     }
 
@@ -251,11 +264,13 @@ impl Defi {
         } else {
             (reserve1, reserve0)
         };
-        let price = if reserve_base == 0 {
-            0.0
-        } else {
-            reserve_quote as f64 / reserve_base as f64
-        };
+        if reserve_base == 0 || reserve_quote == 0 {
+            return Err(Error::NotFound {
+                kind: "pair liquidity",
+                query: format!("{base}/{quote}"),
+            });
+        }
+        let price = reserve_quote as f64 / reserve_base as f64;
         let token = |address: Address| TokenRef {
             chain: crate::types::Chain::bsc(),
             address,

@@ -87,3 +87,101 @@ fn ambiguous_symbol_exits_1_and_lists_candidates() {
         .to_ascii_lowercase()
         .contains("ambiguous"));
 }
+
+#[test]
+fn negative_values_are_accepted() {
+    let out = defi()
+        .args([
+            "compare", "--days", "20", "--var-b", "-50", "--format", "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!((value["buy_hold"].as_f64().unwrap() + 25.0).abs() < 1e-9);
+}
+
+#[test]
+fn iloss_surface_negative_pct_is_not_a_usage_error() {
+    let out = defi()
+        .args([
+            "iloss-surface",
+            "--base",
+            "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+            "--quote",
+            "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+            "--quote-pct",
+            "-25",
+        ])
+        .output()
+        .unwrap();
+    assert_ne!(
+        out.status.code(),
+        Some(2),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("unexpected argument"));
+}
+
+#[test]
+fn history_vs_eur_beyond_365_exits_1() {
+    let out = defi()
+        .args(["history", "bitcoin", "--days", "400", "--vs", "eur"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not support eur"));
+}
+
+#[test]
+fn csv_for_compare_is_a_usage_error() {
+    let out = defi()
+        .args(["compare", "--days", "20", "--format", "csv"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn csv_for_iloss_is_a_usage_error() {
+    let out = defi()
+        .args(["iloss", "--ratio", "0.8", "--format", "csv"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn huge_steps_is_rejected_before_any_request() {
+    let out = defi()
+        .args([
+            "iloss-surface",
+            "--base",
+            "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+            "--quote",
+            "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+            "--steps",
+            "100000",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("steps"));
+}
+
+#[test]
+#[ignore = "network"]
+fn verbose_history_logs_provider() {
+    let out = defi()
+        .args(["history", "bitcoin", "--days", "30", "--verbose"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("coingecko"));
+}

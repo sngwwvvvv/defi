@@ -64,8 +64,8 @@ pub struct MarketRow {
     pub last: f64,
     pub volume: f64,
     pub spread: Option<f64>,
-    pub volume_usd: f64,
-    pub price_usd: f64,
+    pub volume_usd: Option<f64>,
+    pub price_usd: Option<f64>,
     pub trust_score: Option<String>,
     pub timestamp: DateTime<Utc>,
 }
@@ -154,8 +154,8 @@ pub fn parse_tickers(bytes: &[u8]) -> Result<Vec<MarketRow>, Error> {
             last: t.last,
             volume: t.volume,
             spread: t.bid_ask_spread_percentage,
-            volume_usd: t.converted_volume.get("usd").copied().unwrap_or(0.0),
-            price_usd: t.converted_last.get("usd").copied().unwrap_or(t.last),
+            volume_usd: t.converted_volume.get("usd").copied(),
+            price_usd: t.converted_last.get("usd").copied(),
             trust_score: t.trust_score,
             timestamp: t.timestamp,
         })
@@ -274,8 +274,8 @@ pub async fn exchange_markets(
             last: t.last,
             volume: t.volume,
             spread: t.bid_ask_spread_percentage,
-            volume_usd: t.converted_volume.get("usd").copied().unwrap_or(0.0),
-            price_usd: t.converted_last.get("usd").copied().unwrap_or(t.last),
+            volume_usd: t.converted_volume.get("usd").copied(),
+            price_usd: t.converted_last.get("usd").copied(),
             trust_score: t.trust_score,
             timestamp: t.timestamp,
         })

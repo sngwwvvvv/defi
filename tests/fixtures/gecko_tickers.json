@@ -11,6 +11,14 @@
       "converted_volume": { "usd": 73123456.0 },
       "timestamp": "2026-11-29T04:00:00.000Z",
       "trust_score": "green"
+    },
+    {
+      "base": "ETH",
+      "target": "BTC",
+      "market": { "name": "Binance" },
+      "last": 0.03,
+      "volume": 10.0,
+      "timestamp": "2026-11-29T04:00:00.000Z"
     }
   ]
 }

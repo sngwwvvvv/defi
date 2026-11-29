@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -43,6 +43,7 @@ pub struct Cache {
     max_bytes: u64,
     mem: Mutex<HashMap<String, Entry>>,
     seq: AtomicU64,
+    refresh: AtomicBool,
 }
 
 impl Cache {
@@ -64,6 +65,7 @@ impl Cache {
             max_bytes: cfg.max_mb.saturating_mul(1024 * 1024),
             mem: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(0),
+            refresh: AtomicBool::new(false),
         }
     }
 
@@ -71,8 +73,13 @@ impl Cache {
         self.dir.is_some()
     }
 
+    /// Skips reads (so the next request refetches) but keeps writing.
+    pub fn set_refresh(&self, on: bool) {
+        self.refresh.store(on, Ordering::Relaxed);
+    }
+
     pub fn get(&self, key: &str) -> Option<Vec<u8>> {
-        if !self.enabled {
+        if !self.enabled || self.refresh.load(Ordering::Relaxed) {
             return None;
         }
         if let Ok(mut mem) = self.mem.lock() {
@@ -308,6 +315,17 @@ mod tests {
         std::thread::sleep(Duration::from_millis(10));
         c.clear_expired();
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn refresh_skips_reads_but_keeps_writing() {
+        let c = mem_cache();
+        c.put("k", b"old", Duration::from_secs(60));
+        c.set_refresh(true);
+        assert!(c.get("k").is_none());
+        c.put("k", b"new", Duration::from_secs(60));
+        c.set_refresh(false);
+        assert_eq!(c.get("k").as_deref(), Some(&b"new"[..]));
     }
 
     #[test]

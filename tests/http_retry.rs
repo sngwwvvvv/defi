@@ -251,3 +251,38 @@ async fn coingecko_error_envelope_becomes_api_error() {
     assert!(matches!(err, Error::Api { .. }));
     assert!(err.to_string().contains("Rate Limit"));
 }
+
+#[derive(Debug, Deserialize)]
+struct PermissiveBody {
+    #[serde(default)]
+    #[allow(dead_code)]
+    data: Vec<String>,
+}
+
+#[tokio::test]
+async fn error_envelope_is_api_error_before_permissive_decode() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/x"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"error": {"message": "Token not found"}})),
+        )
+        .mount(&server)
+        .await;
+
+    let c = client(0);
+    let url = format!("{}/x", server.uri());
+    let err = c
+        .get_json_cached::<PermissiveBody>(Provider::Alchemy, &url, &[], Duration::from_secs(60))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Api { .. }));
+
+    let err = c
+        .get_json_cached::<PermissiveBody>(Provider::Alchemy, &url, &[], Duration::from_secs(60))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Api { .. }));
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}

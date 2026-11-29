@@ -47,7 +47,7 @@ pub enum Error {
     #[error("not found: {kind} {query}")]
     NotFound { kind: &'static str, query: String },
 
-    #[error("ambiguous symbol {symbol}: {}", candidates.iter().map(|c| c.address.to_string()).collect::<Vec<_>>().join(", "))]
+    #[error("ambiguous symbol {symbol}: {}", candidates_display(candidates))]
     AmbiguousSymbol {
         symbol: String,
         candidates: Vec<TokenRef>,
@@ -91,8 +91,25 @@ pub enum Error {
     #[error("configuration: {0}")]
     Config(String),
 
+    #[error("usage: {0}")]
+    Usage(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+fn candidates_display(candidates: &[TokenRef]) -> String {
+    candidates
+        .iter()
+        .map(|candidate| {
+            if candidate.address.is_zero() {
+                format!("{} ({})", candidate.symbol, candidate.name)
+            } else {
+                candidate.address.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl Error {
@@ -101,6 +118,7 @@ impl Error {
         match self {
             Error::MissingApiKey { .. } => 3,
             Error::RateLimited { .. } => 4,
+            Error::Usage(_) => 2,
             _ => 1,
         }
     }
@@ -165,6 +183,7 @@ mod tests {
         };
         assert_eq!(e.exit_code(), 1);
         assert!(format!("{e:?}").contains("DEXE"));
+        assert!(e.to_string().contains("Dexe"));
     }
 
     #[test]

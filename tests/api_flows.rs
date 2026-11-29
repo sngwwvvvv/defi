@@ -32,6 +32,7 @@ fn config() -> Config {
         keys: Keys::default(),
         limits: Limits::default(),
         base: BaseUrls::default(),
+        refresh: false,
     }
 }
 
@@ -281,4 +282,32 @@ async fn dex_filters_reach_the_provider() {
         .await;
     // The mock only serves pool search, so the token call reports a 404.
     assert!(matches!(tokens, Err(Error::NotFound { .. })));
+}
+
+#[tokio::test]
+async fn dex_pair_zero_reserves_is_not_found() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": format!("0x{}{}", "0".repeat(24), "1111111111111111111111111111111111111111")
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": format!("0x{}", "0".repeat(192))
+        })))
+        .mount(&server)
+        .await;
+
+    let mut cfg = config();
+    cfg.base.bsc_rpcs = vec![server.uri()];
+    let defi = Defi::new(cfg).unwrap();
+    let err = defi.dex_pair(&addr(A), &addr(B)).await.unwrap_err();
+    assert!(matches!(err, Error::NotFound { .. }));
 }

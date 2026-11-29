@@ -115,9 +115,9 @@ pub fn iloss_surface(
     spot_base_usd: f64,
     spot_quote_usd: f64,
 ) -> Result<Surface, Error> {
-    if input.steps == 0 || input.max_pct == 0 {
+    if input.steps == 0 || input.steps > 1000 || input.max_pct == 0 {
         return Err(Error::Config(
-            "surface: steps and max_pct must be greater than zero".to_string(),
+            "surface: steps must be in 1..=1000 and max_pct must be greater than zero".to_string(),
         ));
     }
     if spot_base_usd <= 0.0 || spot_quote_usd <= 0.0 {
@@ -151,12 +151,22 @@ pub fn iloss_surface(
     let initial = evaluate(spot_base_usd, spot_quote_usd)?;
 
     let steps = input.steps;
-    let scale = f64::from(input.max_pct) / 100.0;
-    let mut grid = Vec::with_capacity(steps * steps);
+    let capacity = steps
+        .checked_mul(steps)
+        .ok_or_else(|| Error::Config("surface: steps too large".to_string()))?;
+    let max_pct = f64::from(input.max_pct);
+    let percent_at = |index: usize| -> f64 {
+        if steps == 1 {
+            1.0
+        } else {
+            1.0 + (max_pct - 1.0) * (index - 1) as f64 / (steps - 1) as f64
+        }
+    };
+    let mut grid = Vec::with_capacity(capacity);
     for i in 1..=steps {
-        let base_multiplier = scale * i as f64 / steps as f64;
+        let base_multiplier = percent_at(i) / 100.0;
         for j in 1..=steps {
-            let quote_multiplier = scale * j as f64 / steps as f64;
+            let quote_multiplier = percent_at(j) / 100.0;
             grid.push(evaluate(
                 spot_base_usd * base_multiplier,
                 spot_quote_usd * quote_multiplier,
@@ -276,6 +286,19 @@ mod tests {
         assert_eq!(s.initial.price_quote_usd, 1.0);
         assert!((s.initial.lp_value_usd - 1000.0).abs() < 1e-9);
         assert_eq!(s.initial.il.to_string(), "0.00%");
+    }
+
+    #[test]
+    fn grid_starts_at_one_percent_of_spot() {
+        let s = surface(10, 300).unwrap();
+        assert!((s.grid[0].price_base_usd - 0.02).abs() < 1e-12);
+        let coarse = surface(4, 300).unwrap();
+        assert!((coarse.grid[0].price_base_usd - 0.02).abs() < 1e-12);
+    }
+
+    #[test]
+    fn steps_above_cap_is_a_config_error() {
+        assert!(matches!(surface(1001, 300), Err(Error::Config(_))));
     }
 
     #[test]
