@@ -22,6 +22,8 @@ const B: &str = "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c";
 const PAIR: &str = "0x2222222222222222222222222222222222222222";
 /// A pool with an open position but no candidate listing.
 const HELD: &str = "0x3000000000000000000000000000000000000003";
+/// A held pool whose fill was recorded without an entry ratio.
+const NULL_POOL: &str = "0x4000000000000000000000000000000000000004";
 
 // Tests share one database; serialize them so truncation cannot race.
 static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -59,8 +61,8 @@ async fn test_db() -> Db {
     let db = Db::connect(&url).await.unwrap();
     db.migrate().await.unwrap();
     sqlx::query(
-        "TRUNCATE signals, positions, position_events, runs, pool_snapshots \
-         RESTART IDENTITY CASCADE",
+        "TRUNCATE signals, positions, position_events, runs, pool_snapshots, \
+         portfolio_snapshots RESTART IDENTITY CASCADE",
     )
     .execute(db.pool())
     .await
@@ -111,6 +113,14 @@ async fn mount_pools(server: &MockServer, rows: Vec<serde_json::Value>) {
             "results": rows,
             "has_next_page": false
         })))
+        .mount(server)
+        .await;
+}
+
+async fn mount_pools_error(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/networks/bsc/pools/search"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
         .mount(server)
         .await;
 }
@@ -178,7 +188,7 @@ async fn open_position(
     db: &Db,
     pool: &str,
     mode: Mode,
-    entry_ratio: f64,
+    entry_ratio: Option<f64>,
     entry_liquidity_usd: f64,
     opened_at: DateTime<Utc>,
 ) {
@@ -229,6 +239,18 @@ async fn lp_signals(db: &Db) -> Vec<defi::signals::Signal> {
         .collect()
 }
 
+/// Record a NAV snapshot at an explicit time so the 7-day gate is testable.
+async fn insert_nav_at(db: &Db, taken_at: DateTime<Utc>) {
+    sqlx::query(
+        "INSERT INTO portfolio_snapshots (taken_at, total_usd, cash_usd) \
+         VALUES ($1, 100000.0, 30000.0)",
+    )
+    .bind(taken_at)
+    .execute(db.pool())
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
 async fn healthy_pool_creates_one_enter_signal() {
@@ -239,6 +261,7 @@ async fn healthy_pool_creates_one_enter_signal() {
     mount_regime(&server, 100.0, 120.0, now).await;
 
     let db = test_db().await;
+    insert_nav_at(&db, now - chrono::Duration::days(1)).await;
     let defi = Defi::new(config(&server)).unwrap();
     let stats = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
         .await
@@ -278,7 +301,9 @@ async fn healthy_pool_creates_one_enter_signal() {
             .await
             .unwrap();
     assert_eq!(status, "ok");
-    assert_eq!(stats_json.unwrap()["entered"], 1);
+    let stats_json = stats_json.unwrap();
+    assert_eq!(stats_json["entered"], 1);
+    assert_eq!(stats_json["nav_age_secs"].as_i64(), Some(86_400));
 }
 
 #[tokio::test]
@@ -339,6 +364,7 @@ async fn second_run_same_day_is_deduped() {
     mount_regime(&server, 100.0, 120.0, now).await;
 
     let db = test_db().await;
+    insert_nav_at(&db, now - chrono::Duration::days(1)).await;
     let defi = Defi::new(config(&server)).unwrap();
     let thresholds = LpThresholds::default();
     let first = lp::run(&defi, &db, &thresholds, Mode::Paper, now)
@@ -376,7 +402,7 @@ async fn stale_snapshot_creates_no_data_signal_for_open_position() {
         &db,
         HELD,
         Mode::Paper,
-        1.0,
+        Some(1.0),
         1_000_000.0,
         now - chrono::Duration::days(5),
     )
@@ -426,7 +452,7 @@ async fn off_mode_suppresses_enter_but_keeps_exit() {
         &db,
         HELD,
         Mode::Paper,
-        1.0,
+        Some(1.0),
         1_000_000.0,
         now - chrono::Duration::days(5),
     )
@@ -449,4 +475,237 @@ async fn off_mode_suppresses_enter_but_keeps_exit() {
     assert_eq!(exits.len(), 1);
     assert_eq!(exits[0].subject_id, HELD);
     assert_eq!(exits[0].mode, Mode::Off);
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn null_entry_ratio_does_not_stop_other_positions() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    let now = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+    mount_curated(&server).await;
+    mount_pools(&server, Vec::new()).await;
+    mount_regime(&server, 100.0, 120.0, now).await;
+
+    let db = test_db().await;
+    // The NULL-ratio position is newest, so it is evaluated first.
+    store::pools::insert(
+        &db,
+        &snapshot(NULL_POOL, now - chrono::Duration::minutes(1), 1.0),
+    )
+    .await
+    .unwrap();
+    store::pools::insert(
+        &db,
+        &snapshot(HELD, now - chrono::Duration::minutes(1), 1.3),
+    )
+    .await
+    .unwrap();
+    open_position(
+        &db,
+        HELD,
+        Mode::Paper,
+        Some(1.0),
+        1_000_000.0,
+        now - chrono::Duration::days(5),
+    )
+    .await;
+    open_position(
+        &db,
+        NULL_POOL,
+        Mode::Paper,
+        None,
+        1_000_000.0,
+        now - chrono::Duration::days(1),
+    )
+    .await;
+
+    let defi = Defi::new(config(&server)).unwrap();
+    let stats = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
+        .await
+        .unwrap();
+
+    assert_eq!(stats.exited, 1);
+    assert_eq!(stats.no_data, 1);
+
+    let signals = lp_signals(&db).await;
+    let exits: Vec<_> = signals
+        .iter()
+        .filter(|signal| signal.action == Action::Exit)
+        .collect();
+    assert_eq!(exits.len(), 1);
+    assert_eq!(exits[0].subject_id, HELD);
+
+    let no_data: Vec<_> = signals
+        .iter()
+        .filter(|signal| signal.action == Action::NoData)
+        .collect();
+    assert_eq!(no_data.len(), 1);
+    assert_eq!(no_data[0].subject_id, NULL_POOL);
+    assert_eq!(
+        no_data[0].dedupe_key,
+        format!("lp|{NULL_POOL}|NO_DATA|2023-11-14")
+    );
+    assert!(no_data[0].facts["reasons"][0]
+        .as_str()
+        .unwrap()
+        .contains("entry ratio"));
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn position_without_snapshot_emits_no_data_signal() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    let now = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+    mount_curated(&server).await;
+    mount_pools(&server, Vec::new()).await;
+    mount_regime(&server, 100.0, 120.0, now).await;
+
+    let db = test_db().await;
+    open_position(
+        &db,
+        HELD,
+        Mode::Paper,
+        Some(1.0),
+        1_000_000.0,
+        now - chrono::Duration::days(5),
+    )
+    .await;
+
+    let defi = Defi::new(config(&server)).unwrap();
+    let stats = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
+        .await
+        .unwrap();
+
+    assert_eq!(stats.no_data, 1);
+    let signals = lp_signals(&db).await;
+    assert_eq!(signals.len(), 1);
+    assert_eq!(signals[0].action, Action::NoData);
+    assert_eq!(signals[0].subject_id, HELD);
+    assert_eq!(
+        signals[0].dedupe_key,
+        format!("lp|{HELD}|NO_DATA|2023-11-14")
+    );
+    assert!(signals[0].facts["reasons"][0]
+        .as_str()
+        .unwrap()
+        .contains("no pool snapshot"));
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn candidate_failure_still_evaluates_positions() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    let now = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+    mount_curated(&server).await;
+    mount_pools_error(&server).await;
+    mount_regime(&server, 100.0, 120.0, now).await;
+
+    let db = test_db().await;
+    store::pools::insert(
+        &db,
+        &snapshot(HELD, now - chrono::Duration::minutes(1), 1.3),
+    )
+    .await
+    .unwrap();
+    open_position(
+        &db,
+        HELD,
+        Mode::Paper,
+        Some(1.0),
+        1_000_000.0,
+        now - chrono::Duration::days(5),
+    )
+    .await;
+
+    let defi = Defi::new(config(&server)).unwrap();
+    let stats = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
+        .await
+        .unwrap();
+
+    assert_eq!(stats.candidates, 0);
+    assert_eq!(stats.exited, 1);
+
+    let signals = lp_signals(&db).await;
+    assert_eq!(signals.len(), 1);
+    assert_eq!(signals[0].action, Action::Exit);
+    assert_eq!(signals[0].subject_id, HELD);
+
+    let (status, stats_json): (String, Option<serde_json::Value>) =
+        sqlx::query_as("SELECT status, stats FROM runs WHERE job = 'lp' ORDER BY id DESC LIMIT 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(status, "ok");
+    let errors = stats_json.unwrap()["errors"].as_array().unwrap().clone();
+    assert!(!errors.is_empty());
+    assert!(errors[0].as_str().unwrap().contains("candidates"));
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn missing_or_stale_nav_suppresses_enter() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    let now = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+    mount_healthy_candidate(&server).await;
+    mount_regime(&server, 100.0, 120.0, now).await;
+
+    let db = test_db().await;
+    // No NAV row at all: ENTER must stay off.
+    let defi = Defi::new(config(&server)).unwrap();
+    let first = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
+        .await
+        .unwrap();
+    assert_eq!(first.entered, 0);
+
+    insert_nav_at(&db, now - chrono::Duration::days(8)).await;
+    let second = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
+        .await
+        .unwrap();
+    assert_eq!(second.entered, 0);
+
+    let (status, stats_json): (String, Option<serde_json::Value>) =
+        sqlx::query_as("SELECT status, stats FROM runs WHERE job = 'lp' ORDER BY id DESC LIMIT 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(status, "ok");
+    assert_eq!(
+        stats_json.unwrap()["nav_age_secs"].as_i64(),
+        Some(8 * 86_400)
+    );
+
+    assert!(!lp_signals(&db)
+        .await
+        .iter()
+        .any(|signal| signal.action == Action::Enter));
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn fresh_nav_allows_enter() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    let now = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+    mount_healthy_candidate(&server).await;
+    mount_regime(&server, 100.0, 120.0, now).await;
+
+    let db = test_db().await;
+    insert_nav_at(&db, now - chrono::Duration::days(1)).await;
+
+    let defi = Defi::new(config(&server)).unwrap();
+    let stats = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
+        .await
+        .unwrap();
+
+    assert_eq!(stats.entered, 1);
+    let enters = lp_signals(&db)
+        .await
+        .into_iter()
+        .filter(|signal| signal.action == Action::Enter)
+        .count();
+    assert_eq!(enters, 1);
 }

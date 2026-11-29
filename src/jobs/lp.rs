@@ -26,6 +26,8 @@ const MAX_CANDIDATES: usize = 10;
 const MAX_DAILY_ENTRIES: usize = 3;
 /// Regime compares the latest whole-chain TVL with this many days earlier.
 const REGIME_DAYS: i64 = 30;
+/// A NAV older than this suppresses every ENTER in the run.
+const NAV_MAX_AGE_SECS: i64 = 7 * 86_400;
 /// Above this, `10^decimals` stops being a believable token scale.
 const MAX_DECIMALS: u8 = 30;
 
@@ -139,15 +141,25 @@ pub struct RunStats {
 }
 
 impl RunStats {
-    pub fn to_json(&self) -> serde_json::Value {
+    fn to_json(self, nav_age_secs: Option<i64>, errors: &[String]) -> serde_json::Value {
         json!({
             "candidates": self.candidates,
             "snapshots": self.snapshots,
             "entered": self.entered,
             "exited": self.exited,
             "no_data": self.no_data,
+            "nav_age_secs": nav_age_secs,
+            "errors": errors,
         })
     }
+}
+
+/// Stats plus the audit trail of tolerated failures from one run.
+struct RunOutcome {
+    stats: RunStats,
+    nav_age_secs: Option<i64>,
+    /// Candidate-stage failures; they never abort position evaluation.
+    errors: Vec<String>,
 }
 
 /// Collect snapshots, evaluate entry rules, and emit signals for open positions.
@@ -163,9 +175,16 @@ pub async fn run(
 ) -> Result<RunStats, Error> {
     let run_id = signals::record_run_start(db, "lp").await?;
     match collect_and_evaluate(defi, db, thresholds, mode, now).await {
-        Ok(stats) => {
-            signals::record_run_finish(db, run_id, "ok", None, stats.to_json()).await?;
-            Ok(stats)
+        Ok(outcome) => {
+            signals::record_run_finish(
+                db,
+                run_id,
+                "ok",
+                None,
+                outcome.stats.to_json(outcome.nav_age_secs, &outcome.errors),
+            )
+            .await?;
+            Ok(outcome.stats)
         }
         Err(error) => {
             // Keep the original failure even when the bookkeeping call fails.
@@ -188,28 +207,54 @@ async fn collect_and_evaluate(
     thresholds: &LpThresholds,
     mode: Mode,
     now: DateTime<Utc>,
-) -> Result<RunStats, Error> {
+) -> Result<RunOutcome, Error> {
     // Missing or short history is risk-off: never a default of risk-on.
     let risk_on = regime_risk_on(defi).await;
 
-    let candidates = candidates(defi, thresholds).await?;
-    let mut stats = RunStats {
-        candidates: candidates.len(),
-        ..RunStats::default()
+    let mut errors = Vec::new();
+    let mut stats = RunStats::default();
+
+    // A discovery failure must not cost exits: positions are evaluated either way.
+    let candidates = match candidates(defi, thresholds).await {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            errors.push(format!("candidates: {error}"));
+            Vec::new()
+        }
     };
+    stats.candidates = candidates.len();
 
     let mut markets = Vec::new();
     for pool in &candidates {
-        let Some(snapshot) = snapshot_pool(defi, pool, now).await? else {
-            continue;
+        let snapshot = match snapshot_pool(defi, pool, now).await {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => continue,
+            Err(error) => {
+                errors.push(format!("snapshot {}: {error}", pool.pool_address));
+                continue;
+            }
         };
-        pools::insert(db, &snapshot).await?;
+        if let Err(error) = pools::insert(db, &snapshot).await {
+            errors.push(format!("store snapshot {}: {error}", pool.pool_address));
+        }
+        // The fresh reading is still usable this run even if storing it failed.
         stats.snapshots += 1;
         markets.push(market_from(&snapshot));
     }
 
+    // No NAV row means no portfolio basis: ENTER stays off, never a default.
+    let nav_age_secs = match positions::latest_nav(db).await {
+        Ok(Some(nav)) => Some((now - nav.taken_at).num_seconds()),
+        Ok(None) => None,
+        Err(error) => {
+            errors.push(format!("nav: {error}"));
+            None
+        }
+    };
+    let nav_fresh = nav_age_secs.is_some_and(|age| age <= NAV_MAX_AGE_SECS);
+
     let date = now.format("%Y-%m-%d").to_string();
-    if mode != Mode::Off {
+    if mode != Mode::Off && nav_fresh {
         let mut selected = 0usize;
         for market in &markets {
             let decision = evaluate_entry(market, risk_on, thresholds, now);
@@ -238,42 +283,67 @@ async fn collect_and_evaluate(
         .iter()
         .filter(|position| position.strategy == Strategy::Lp.as_str())
     {
-        let Some(latest) = pools::latest(db, &position.subject_id).await? else {
-            // No numbers to evaluate with, and inventing them is forbidden.
-            tracing::warn!(
-                pool = position.subject_id,
-                "open LP position has no pool snapshot"
-            );
-            continue;
-        };
-        let state = position_state(db, position, thresholds).await?;
-        let market = market_from(&latest);
-        let decision = evaluate_position(&state, &market, thresholds, now);
-        if !matches!(
-            decision.action,
-            LpAction::Exit | LpAction::NoData | LpAction::Review
-        ) {
-            continue;
-        }
-        let signal = position_signal(
-            position, &market, &state, &decision, thresholds, mode, &date, now,
-        );
-        if let Some(id) = signals::insert(db, &signal).await? {
-            tracing::info!(
-                signal = %id,
-                pool = market.pool_address,
-                action = decision.action.as_str(),
-                "signal created"
-            );
-            match decision.action {
-                LpAction::Exit => stats.exited += 1,
-                LpAction::NoData => stats.no_data += 1,
-                _ => {}
+        match position_signal_for(db, position, thresholds, mode, &date, now).await {
+            Ok(Some((action, signal))) => match signals::insert(db, &signal).await {
+                Ok(Some(id)) => {
+                    tracing::info!(
+                        signal = %id,
+                        pool = position.subject_id,
+                        action = action.as_str(),
+                        "signal created"
+                    );
+                    match action {
+                        LpAction::Exit => stats.exited += 1,
+                        LpAction::NoData => stats.no_data += 1,
+                        _ => {}
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    // A broken position must never stop the remaining ones.
+                    tracing::error!(
+                        position = %position.id,
+                        "failed to store position signal: {error}"
+                    );
+                    stats.no_data += 1;
+                }
+            },
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    position = %position.id,
+                    "open position could not be evaluated: {error}"
+                );
+                stats.no_data += 1;
+                let signal = unavailable_position_signal(
+                    position,
+                    &error.to_string(),
+                    thresholds,
+                    mode,
+                    &date,
+                );
+                match signals::insert(db, &signal).await {
+                    Ok(Some(id)) => tracing::info!(
+                        signal = %id,
+                        pool = position.subject_id,
+                        action = LpAction::NoData.as_str(),
+                        "signal created"
+                    ),
+                    Ok(None) => {}
+                    Err(insert_error) => tracing::error!(
+                        position = %position.id,
+                        "failed to store NO_DATA signal: {insert_error}"
+                    ),
+                }
             }
         }
     }
 
-    Ok(stats)
+    Ok(RunOutcome {
+        stats,
+        nav_age_secs,
+        errors,
+    })
 }
 
 /// Whole-chain TVL 30 days ago versus now. Any missing data is risk-off.
@@ -333,6 +403,69 @@ async fn position_state(
         opened_at: position.opened_at,
         low_fee_streak,
     })
+}
+
+/// Evaluate one open position, or say `None` when it should keep holding.
+async fn position_signal_for(
+    db: &Db,
+    position: &Position,
+    thresholds: &LpThresholds,
+    mode: Mode,
+    date: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<(LpAction, NewSignal)>, Error> {
+    let latest = pools::latest(db, &position.subject_id)
+        .await?
+        .ok_or_else(|| Error::Data {
+            provider: "lp_job",
+            message: format!("no pool snapshot stored for {}", position.subject_id),
+        })?;
+    let state = position_state(db, position, thresholds).await?;
+    let market = market_from(&latest);
+    let decision = evaluate_position(&state, &market, thresholds, now);
+    if !matches!(
+        decision.action,
+        LpAction::Exit | LpAction::NoData | LpAction::Review
+    ) {
+        return Ok(None);
+    }
+    Ok(Some((
+        decision.action,
+        position_signal(
+            position, &market, &state, &decision, thresholds, mode, date, now,
+        ),
+    )))
+}
+
+/// A NO_DATA signal for a position the pipeline cannot judge at all.
+fn unavailable_position_signal(
+    position: &Position,
+    reason: &str,
+    thresholds: &LpThresholds,
+    mode: Mode,
+    date: &str,
+) -> NewSignal {
+    NewSignal {
+        strategy: Strategy::Lp,
+        subject_type: "pool".to_string(),
+        subject_id: position.subject_id.clone(),
+        action: LpAction::NoData,
+        score: None,
+        facts: json!({
+            "position_id": position.id,
+            "pool_address": position.subject_id,
+            "reasons": [reason],
+            "entry_ratio": position.entry_ratio,
+            "entry_liquidity_usd": position.entry_liquidity_usd,
+            "opened_at": position.opened_at,
+        }),
+        invalidation: invalidation(thresholds),
+        thresholds_version: thresholds.version(),
+        code_version: env!("DEFI_GIT_SHA").to_string(),
+        mode,
+        expires_at: None,
+        dedupe_key: format!("lp|{}|NO_DATA|{}", position.subject_id, date),
+    }
 }
 
 fn invalidation(thresholds: &LpThresholds) -> serde_json::Value {
