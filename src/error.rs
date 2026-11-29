@@ -76,6 +76,12 @@ pub enum Error {
     #[error("invalid address: {0}")]
     InvalidAddress(String),
 
+    #[error("{provider}: network error: {message}")]
+    Network {
+        provider: &'static str,
+        message: String,
+    },
+
     #[error("configuration: {0}")]
     Config(String),
 

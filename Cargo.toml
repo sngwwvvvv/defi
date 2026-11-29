@@ -22,7 +22,7 @@ plot = ["dep:plotters"]
 
 [dependencies]
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
-reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls", "gzip"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "rustls", "gzip", "query"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 thiserror = "=2.0.21"
