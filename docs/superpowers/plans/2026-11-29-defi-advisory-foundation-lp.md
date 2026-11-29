@@ -36,6 +36,8 @@
 - CLI 종료 코드: 0 성공, 1 런타임 오류, 2 사용법 오류, 3 API 키 없음, 4 레이트리밋.
 - 모든 I/O는 async. `HttpClient`를 통해서만 벤더를 호출한다.
 - DB 테이블/컬럼은 snake_case, 시간은 `timestamptz`(UTC), 금액·비율은 `double precision`.
+- `server` feature가 필요한 통합 테스트(`tests/*.rs`)는 파일 첫 줄에 `#![cfg(feature = "server")]`를
+  둔다. 기본 `cargo test`(default features)가 컴파일되어야 한다.
 
 ## Review Focus
 
