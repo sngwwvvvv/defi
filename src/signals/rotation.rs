@@ -158,6 +158,7 @@ pub struct RotationExit {
     pub reasons: Vec<String>,
 }
 
+/// Ranked candidates plus the entry, hold and exit decisions for one rotation run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RotationPlan {
     pub ranked: Vec<ScoredMarket>,
@@ -520,16 +521,72 @@ mod tests {
     }
 
     #[test]
-    fn held_rank_four_reduces_the_entry_count() {
+    fn three_holds_leave_no_entry_slots() {
+        let holdings = [
+            holding("a", 10.0, 1),
+            holding("b", 10.0, 1),
+            holding("c", 10.0, 1),
+        ];
         let report = plan(
             &ranks(),
-            &[holding("d", 10.0, 1)],
+            &holdings,
             true,
             &RotationThresholds::default(),
             now(),
         );
-        assert_eq!(report.holds, ["d"]);
-        assert_eq!(report.entries, ["a", "b"]);
+        assert_eq!(report.holds, ["a", "b", "c"]);
+        assert!(report.entries.is_empty());
+    }
+
+    #[test]
+    fn tvl7_beats_stop_loss_when_both_fire() {
+        let mut markets = ranks();
+        markets[0].price_usd = 8.0;
+        markets[0].tvl7_pct = -1.0;
+        let report = plan(
+            &markets,
+            &[holding("a", 10.0, 1)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::Exit);
+        assert!(report.exits[0].reasons[0].contains("tvl7"));
+    }
+
+    #[test]
+    fn stop_loss_beats_max_hold() {
+        let mut markets = ranks();
+        markets[0].price_usd = 8.0;
+        let report = plan(
+            &markets,
+            &[holding("a", 10.0, 30)],
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::Exit);
+        assert!(report.exits[0].reasons[0].contains("stop"));
+    }
+
+    #[test]
+    fn tvl7_beats_a_missing_entry_price() {
+        let mut markets = ranks();
+        markets[0].tvl7_pct = -1.0;
+        let holdings = [RotationHolding {
+            slug: "a".into(),
+            entry_price_usd: None,
+            opened_at: now(),
+        }];
+        let report = plan(
+            &markets,
+            &holdings,
+            true,
+            &RotationThresholds::default(),
+            now(),
+        );
+        assert_eq!(report.exits[0].action, Action::Exit);
+        assert!(report.exits[0].reasons[0].contains("tvl7"));
     }
 
     #[test]
