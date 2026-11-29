@@ -20,6 +20,11 @@ name = "defi-api"
 path = "src/bin/defi-api.rs"
 required-features = ["server"]
 
+[[bin]]
+name = "defi-cron"
+path = "src/bin/defi-cron.rs"
+required-features = ["server"]
+
 [features]
 default = ["cli"]
 cli = ["dep:clap", "dep:tracing-subscriber"]
