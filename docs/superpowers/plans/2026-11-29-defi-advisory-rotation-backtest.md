@@ -45,10 +45,12 @@
 7. **백테스트 벤치마크는 BTC/ETH 50:50 바이홀드**(리밸런스 비용 없음). 전략만 회전 비용
    0.3% × 회전율을 낸다. 벤치마크에 비용을 물리면 가정이 하나 더 늘어난다.
 8. **`/v1/brief`의 `rotation` 필드는 Plan 3까지 `null`** 로 둔다(`tests/api_read.rs:267`이 이미 그렇게 단언한다).
+9. **TVL은 체인 스코프다.** 로테이션 유니버스는 Ethereum/Base만 보므로 TVL도 두 체인의 `chainTvls` 합을
+   쓴다. 집계 TVL을 쓰면 BSC/Arbitrum에서 생긴 성장이 후보를 만들 수 있다.
 
 ## Review Focus
 
-1. `gecko_id`가 없거나 가격 이력이 없는 프로토콜 — TVL로 가격을 추정하지 말고 후보에서 제외한다.
+1. `gecko_id`가 없거나, 가격 이력이 없거나, **Ethereum+Base 체인 TVL이 $1M 미만**인 프로토콜 — 집계 TVL로 대체하지 말고 후보에서 제외한다.
 2. 같은 주에 두 번 실행 — 같은 ENTER가 두 개 생기면 안 된다(ISO 주 dedupe).
 3. 상위 15 유니버스에서 빠진 **보유** 프로토콜 — 저장된 메타데이터로 계속 평가해 EXIT/NO_DATA를 낸다.
 4. 스냅샷이 없는 로테이션 신호의 `/fill` — 진입가 NULL인 포지션이 아니라 409여야 한다.
@@ -109,7 +111,7 @@ In `src/signals/rotation.rs`, under `#[cfg(test)] mod tests`, with `fn now()` = 
 #[test]
 fn thresholds_load_from_toml_and_defaults_match_spec() {
     let t = RotationThresholds::from_toml(include_str!("../../config/signals.toml")).unwrap();
-    assert_eq!(t.min_tvl_usd, 50_000_000.0);
+    assert_eq!(t.min_tvl_usd, 1_000_000.0);
     assert_eq!(t.universe_size, 15);
     assert_eq!(t.top_n, 3);
     assert_eq!(t.keep_rank, 5);
@@ -221,7 +223,7 @@ Add to `config/signals.toml`:
 
 ```toml
 [rotation]
-min_tvl_usd = 50000000.0
+min_tvl_usd = 1000000.0
 universe_size = 15
 top_n = 3
 keep_rank = 5
@@ -474,20 +476,23 @@ git commit -m "feat: store protocol metadata and TVL snapshots"
 
 ---
 
-### Task 4: Shared regime helper, price history, and the rotation job
+### Task 4: Chain-scoped TVL, shared regime helper, and the rotation job
 
 **Files:**
 - Create: `src/jobs/regime.rs`
 - Create: `src/jobs/rotation.rs`
 - Modify: `src/jobs/mod.rs` (add both modules)
 - Modify: `src/jobs/lp.rs` (delete `regime_risk_on`, call `regime::risk_on`)
-- Modify: `src/providers/llama.rs` (add chart parser + `price_chart`)
+- Modify: `src/providers/llama.rs` (add `chainTvls` parsing, chart parser, `price_chart`, `sum_chain_tvl`)
 - Modify: `src/api.rs` (add `price_history`)
+- Modify: `tests/serde_fixtures.rs` + `tests/fixtures/llama_protocol.json` (`chainTvls` shape)
 - Create: `tests/rotation_job.rs`
 
 **Interfaces:**
 - Consumes: Task 1-3 types; `Defi::{protocols, protocol, chain_tvl, price_history}`; `signals::{insert, record_run_start, record_run_finish}`; `positions::list`.
 - Produces:
+  - `pub struct ProtocolDetail { pub meta: ProtocolMeta, pub tvl: TimeSeries, pub chain_tvls: std::collections::HashMap<String, TimeSeries> }`
+  - `pub fn sum_chain_tvl(detail: &ProtocolDetail, chains: &[&str]) -> Option<TimeSeries>` in `providers::llama`
   - `pub(crate) async fn risk_on(defi: &Defi) -> bool` in `jobs::regime`
   - `pub async fn price_history(&self, keys: &[String], start: DateTime<Utc>, span_days: u32) -> Result<HashMap<String, TimeSeries>, Error>` on `Defi`
   - `pub async fn price_chart(client: &HttpClient, base: &str, keys: &[String], start_secs: i64, span_days: u32) -> Result<HashMap<String, TimeSeries>, Error>` in `providers::llama`
@@ -505,13 +510,25 @@ async fn mount_protocols(server: &MockServer) {
 }
 
 async fn mount_detail(server: &MockServer, slug: &str, tvl_now: f64, tvl_7d: f64, tvl_30d: f64, now: DateTime<Utc>) {
-    // GET /protocol/{slug} -> {"name","gecko_id","tvl":[{"date":..,"totalLiquidityUSD":..}, ...]}
+    // GET /protocol/{slug} ->
+    // {"name","gecko_id","tvl":[...],"chainTvls":{"Ethereum":{"tvl":[...]},"Base":{"tvl":[...]}}}
 }
 
 async fn mount_chart(server: &MockServer, now: DateTime<Utc>, rows: &[(&str, f64, f64)]) {
     // GET path_regex("/chart/.*") -> {"coins": {"coingecko:aave": {"prices":[...]}, ...}}
 }
 ```
+
+In `tests/serde_fixtures.rs`, first fix the fixture's `chainTvls` to the live shape
+(`"Ethereum": { "tvl": [{ "date": 1541203200, "totalLiquidityUSD": 34643 }] }`) and assert:
+
+```rust
+assert_eq!(detail.chain_tvls["Ethereum"].len(), 1);
+assert_eq!(detail.chain_tvls["Ethereum"].last().unwrap().value, 34643.0);
+```
+
+And a `sum_chain_tvl` unit test (in `src/providers/llama.rs`): a detail with Ethereum on days 0,1,2 and
+Base on days 1,2 must sum to 3 points, day 1 = ETH+Base, day 0 = ETH only.
 
 Tests:
 
@@ -553,6 +570,14 @@ async fn held_protocol_outside_the_universe_still_exits() {
 #[ignore = "needs DATABASE_URL"]
 async fn protocol_without_price_is_not_a_candidate() {
     // /chart omits coingecko:pendle; expect 2 ENTER signals and pendle has no snapshot row
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn chain_scoped_tvl_decides_the_universe() {
+    // "wide" has aggregate TVL 900M but chainTvls only Arbitrum -> excluded by the prefilter.
+    // "thin" has aggregate 300M but Ethereum 0.4M + Base 0.4M -> below the 1M floor -> excluded.
+    // Only the two protocols whose Ethereum+Base sum clears 1M get a snapshot row.
 }
 ```
 
@@ -597,15 +622,34 @@ GET `{base}/chart/{comma-joined-keys}?start={start_secs}&span={span_days}&period
 
 **Job.** `collect_and_evaluate` does, in order:
 1. `risk_on = regime::risk_on(defi).await`.
-2. Universe: `defi.protocols()`, keep `tvl >= thresholds.min_tvl_usd`, `gecko_id` non-empty, `slug` present, category (case-insensitive) not `"Stablecoins"`/`"CEX"`; sort by `tvl` desc; truncate `universe_size`.
-3. Open rotation positions: `positions::list(db, mode_filter, Some(Open))` filtered by `strategy == "rotation"`; `mode_filter` is `None` when `mode == Off` (same as LP). Build `holdings: Vec<RotationHolding>` from them as `{ slug: subject_id, entry_price_usd, opened_at }`.
-4. For every universe slug plus every held slug, resolve `gecko_id` (universe row, else `protocols::get`), fetch `defi.protocol(slug)` TVL series and look the gecko id up in the one batched `price_history(&keys, now - 31 days, 31)` result.
-5. Build `RotationMarket`: `in_universe` is `true` for universe slugs and `false` for held-only slugs; `tvl7_pct = pct_change(tvl_now, tvl_7d)`, same for 30d/price; `observed_at = min(last_tvl_ts, last_price_ts)`. Any missing/`None` value → skip that protocol and, if held, it appears as `NoData` (there is no market row).
-6. `protocols::upsert` for each universe row (name, gecko_id, category, chains). `protocols::insert_snapshot` for each built market (regime = `RISK_ON`/`RISK_OFF`).
-7. `plan = rotation::plan(&markets, &holdings, risk_on, thresholds, now)`.
-8. Insert ENTER signals only when `mode != Off`: one per `plan.entries`, facts = protocol name, rank, universe size, regime, score, tvl, tvl7/tvl30 pct, price, price7/price30 pct, data age days; invalidation = `{tvl7_pct_negative: true, stop_loss_pct, max_hold_days, keep_rank}`.
-9. Insert EXIT/`NO_DATA` signals from `plan.exits`, facts = `position_id`, reasons, rank when known, entry/current price, `pnl_pct` when both prices exist.
-10. Counts into `RunStats`; `runs` row via `record_run_start`/`record_run_finish` with `stats = {universe, observed, entered, exited, holds, no_data, regime, errors}`. `exited` counts `Action::Exit` signals inserted; `no_data` counts `Action::NoData`. The same `run()` wrapper pattern as `jobs::lp::run` (failure still records `status = 'error'`).
+2. Prefilter (one `/protocols` call): keep rows whose `chains` contain `ethereum` or `base`
+   (case-insensitive), `gecko_id` non-empty, `slug` present, category (case-insensitive) not
+   `"Stablecoins"`/`"CEX"`. Sort by aggregate `tvl` desc.
+3. Take the first `universe_size` rows plus every held slug. For each, `defi.protocol(slug)` and
+   `let chain_tvl = llama::sum_chain_tvl(&detail, &["Ethereum", "Base"])?`. Drop a row when the
+   series is missing or its latest value is `< thresholds.min_tvl_usd`; drop a held slug only from
+   the *ranking* (it stays in the markets list with `in_universe: false`). Re-sort the universe by
+   the chain-scoped latest TVL desc and truncate to `universe_size`.
+4. Open rotation positions: `positions::list(db, mode_filter, Some(Open))` filtered by
+   `strategy == "rotation"`; `mode_filter` is `None` when `mode == Off` (same as LP). Build
+   `holdings: Vec<RotationHolding>` from them as `{ slug: subject_id, entry_price_usd, opened_at }`.
+5. Price history: one batched `defi.price_history(&keys, now - 31 days, 31)` for the gecko ids of the
+   universe plus the held slugs (held-only gecko ids come from `protocols::get`).
+6. Build `RotationMarket`: `in_universe` is `true` for universe slugs and `false` for held-only slugs;
+   `tvl7_pct = pct_change(tvl_now, tvl_7d)`, same for 30d/price; `observed_at = min(last chain-TVL ts,
+   last price ts)`. Any missing/`None` value → skip that protocol and, if held, it appears as `NoData`.
+7. `protocols::upsert` for each universe row (name, gecko_id, category, chains).
+   `protocols::insert_snapshot` for each built market (regime = `RISK_ON`/`RISK_OFF`).
+8. `plan = rotation::plan(&markets, &holdings, risk_on, thresholds, now)`.
+9. Insert ENTER signals only when `mode != Off`: one per `plan.entries`, facts = protocol name, rank,
+   universe size, regime, score, tvl, tvl7/tvl30 pct, price, price7/price30 pct, data age days;
+   invalidation = `{tvl7_pct_negative: true, stop_loss_pct, max_hold_days, keep_rank}`.
+10. Insert EXIT/`NO_DATA` signals from `plan.exits`, facts = `position_id`, reasons, rank when known,
+    entry/current price, `pnl_pct` when both prices exist.
+11. Counts into `RunStats`; `runs` row via `record_run_start`/`record_run_finish` with
+    `stats = {universe, observed, entered, exited, holds, no_data, regime, errors}`. `exited` counts
+    `Action::Exit` signals inserted; `no_data` counts `Action::NoData`. The same `run()` wrapper
+    pattern as `jobs::lp::run` (failure still records `status = 'error'`).
 
 Signal shape:
 
@@ -633,14 +677,15 @@ NewSignal {
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `$env:DATABASE_URL="postgres://postgres:test@localhost:55432/defi_test"; cargo test --features server --test rotation_job -- --ignored`
-Expected: PASS (5 tests). Also `cargo test --features server --test lp_job -- --ignored` must stay green (regime refactor).
+Expected: PASS (6 tests). Also `cargo test --features server --test lp_job -- --ignored` must stay green (regime refactor), and `cargo test --features server --test serde_fixtures` must pass with the new `chainTvls` shape.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/jobs/regime.rs src/jobs/rotation.rs src/jobs/mod.rs src/jobs/lp.rs \
-  src/providers/llama.rs src/api.rs tests/rotation_job.rs
-git commit -m "feat: add weekly rotation job and price history"
+  src/providers/llama.rs src/api.rs tests/rotation_job.rs tests/serde_fixtures.rs \
+  tests/fixtures/llama_protocol.json
+git commit -m "feat: add chain-scoped rotation job and price history"
 ```
 
 ---
@@ -1066,11 +1111,12 @@ Expected: FAIL (module missing / no `run`).
 - [ ] **Step 3: Implement data loading and the binary**
 
 `backtest::run`:
-1. Universe filter: `tvl >= thresholds.min_tvl_usd`, non-empty `gecko_id`, `slug` present, category (case-insensitive) not `"Stablecoins"`/`"CEX"`, top `universe_size` by TVL. Duplicate the six lines from `jobs::rotation` — the `jobs` module needs the `server` feature and the backtest must not depend on sqlx.
-2. Fetch 425 days: `defi.price_history(&keys, now - 425 days, 425)`, `defi.chain_tvl(None)`, and `defi.protocol(slug)` per slug.
-3. `days` = 425 if the benchmark series spans at least 425 days, else 365 if it spans 365, else `Error::Data`.
-4. Exclude protocols whose TVL or price series lacks a point at/before `now - days` or whose values are non-positive there.
-5. `simulate(...)`, then attach `excluded` and the short-window warning.
+1. Prefilter with the same rules as the job: `chains` contain `ethereum`/`base`, non-empty `gecko_id`, `slug` present, category (case-insensitive) not `"Stablecoins"`/`"CEX"`; top `universe_size` by aggregate TVL. Duplicate these lines from `jobs::rotation` — the `jobs` module needs the `server` feature and the backtest must not depend on sqlx.
+2. Fetch `/protocol/{slug}` for those slugs and compute `sum_chain_tvl(&detail, &["Ethereum", "Base"])`; drop anything below `min_tvl_usd` (no backfill, same as the job).
+3. Fetch 425 days: `defi.price_history(&keys, now - 425 days, 425)` and `defi.chain_tvl(None)`.
+4. `days` = 425 if the benchmark series spans at least 425 days, else 365 if it spans 365, else `Error::Data`.
+5. Exclude protocols whose chain-scoped TVL or price series lacks a point at/before `now - days` or whose values are non-positive there.
+6. `simulate(...)`, then attach `excluded` and the short-window warning.
 
 `Report` implements `Display` as a fixed-width text table:
 
@@ -1149,6 +1195,10 @@ git commit -m "feat: add defi-backtest report"
 - **`/v1/brief`의 `rotation`은 `null` 유지.** Plan 3이 채운다.
 - **`signals.expires_at`은 `NULL`.** 만료 sweep은 Plan 3.
 - **생존편향.** 현재 `/protocols` 목록 기반이므로 상방 편향이 남는다. 425일 이력 없는 프로토콜은 제외하고 리포트에 경고한다.
+- **부모/자식 프로토콜 (결정 대기).** `/protocols`에서 Aave V3(15.1B)·Morpho Blue(9.2B)·Ethena USDe(4.9B)·
+  Uniswap V3(1.2B)는 `gecko_id`가 null이고 `parentProtocol: "parent#aave"` 식으로 묶여 있다. 지금 규칙
+  (`gecko_id` 필수)은 이들을 전부 제외하고, 그 결과 상위 15개가 브리지·L2·RWA 위주로 채워진다.
+  해결 방식(부모 그룹핑 + 토큰 해석 vs 큐레이티드 allowlist)은 확정 후 이 계획에 반영한다.
 - **프로토콜 메타데이터 동기화는 주간 잡에서만.** 상장폐지/개명은 다음 run에서 반영된다.
 
 ## Backtest Result

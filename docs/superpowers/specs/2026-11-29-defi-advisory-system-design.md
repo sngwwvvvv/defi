@@ -168,8 +168,11 @@ LP 전략은 이 수정 없이는 시작하지 않는다.
 
 ### 6.2 유니버스 (기본값, 설정 가능)
 
-- DefiLlama `/protocols`에서 TVL ≥ **$50M**, `gecko_id` 존재, 카테고리 `Stablecoins`/`CEX` 제외.
-- TVL 상위 **15개**만 평가한다 (CoinGecko 레이트리밋).
+- DefiLlama `/protocols`에서 카테고리 `Stablecoins`/`CEX` 제외, **Ethereum 또는 Base**에 배포,
+  토큰을 해석할 수 있는 프로토콜만 평가한다.
+- TVL은 **Ethereum + Base 체인 TVL의 합**으로 측정한다(`/protocol/{slug}`의 `chainTvls`).
+  다른 체인의 TVL은 제외하고, 합계가 **$1M** 이상이어야 한다.
+- TVL 상위 **15개**만 평가한다.
 - 425일 이상 TVL/가격 이력이 없는 프로토콜은 백테스트에서 제외.
 
 ### 6.3 입력
