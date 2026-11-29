@@ -24,6 +24,10 @@ cargo build --release --features plot
 
 ## Environment
 
+Every binary loads `.env` from the working directory on startup (real environment variables win, a
+missing file is fine). Copy `.env.example` to `.env` — it lists required and optional variables per
+process. Deployments set the same variables directly in the platform.
+
 | Variable | Purpose |
 |---|---|
 | `ALCHEMY_API_KEY` | Required for price history longer than 365 days (free key, no card) |

@@ -1,6 +1,7 @@
 //! Admin CLI: record human fills, closes, voids, skips, and NAV through the API.
 
 use clap::{Parser, Subcommand};
+use defi::config::load_env;
 use defi::error::Error;
 use serde_json::{json, Value};
 
@@ -40,6 +41,7 @@ enum Command {
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
+    load_env();
     if let Err(error) = run(cli).await {
         eprintln!("{error}");
         std::process::exit(error.exit_code());

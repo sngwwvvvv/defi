@@ -1,0 +1,4 @@
+# Migration checksums are byte-exact: sqlx refuses a database whose recorded checksum
+# no longer matches. Keep SQL files LF everywhere so a Windows checkout and a Linux
+# deploy hash the same bytes.
+migrations/*.sql text eol=lf

@@ -200,15 +200,59 @@ async fn skip_and_undo_post_to_their_routes() {
 
 #[tokio::test]
 async fn missing_environment_is_a_config_error() {
+    // Run outside the repo so the project's `.env` cannot supply the variables under test.
+    let workdir = tempfile::tempdir().unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_defi-admin"))
         .env_remove("DEFI_API_URL")
         .env_remove("DEFI_API_TOKEN")
+        .current_dir(workdir.path())
         .args(["nav", "1000", "500"])
         .output()
         .unwrap();
 
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("DEFI_API_URL"));
+}
+
+#[tokio::test]
+async fn env_file_supplies_the_admin_configuration() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/nav"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "taken_at": "2026-11-29T00:00:00Z",
+            "total_usd": 1000.0,
+            "cash_usd": 500.0,
+            "note": null
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let workdir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        workdir.path().join(".env"),
+        format!(
+            "DEFI_API_URL={}\nDEFI_API_TOKEN=from-dotenv\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_defi-admin"))
+        .env_remove("DEFI_API_URL")
+        .env_remove("DEFI_API_TOKEN")
+        .current_dir(workdir.path())
+        .args(["nav", "1000", "500"])
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stdout_json(&out)["total_usd"], 1000.0);
 }
 
 #[tokio::test]

@@ -563,6 +563,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "dotenvy",
  "http-body-util",
  "plotters",
  "reqwest",

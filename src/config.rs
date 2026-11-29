@@ -11,6 +11,20 @@ use crate::providers::{alchemy, bsc_rpc, coingecko, dexpaprika, llama, pancakesw
 use crate::ratelimit::Limits;
 use crate::signals::Mode;
 
+/// Loads `.env` from the working directory into the process environment.
+///
+/// Variables already set in the environment win, and a missing file is not an error —
+/// deployed services configure themselves through real environment variables.
+pub fn load_env() {
+    let path = ".env";
+    if !std::path::Path::new(path).is_file() {
+        return;
+    }
+    if let Err(error) = dotenvy::from_path(path) {
+        tracing::warn!(path, %error, "could not load the env file");
+    }
+}
+
 /// Server configuration read from the environment.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AppConfig {

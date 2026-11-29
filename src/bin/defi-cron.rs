@@ -4,7 +4,7 @@ use chrono::Utc;
 use clap::{Parser, Subcommand};
 
 use defi::api::Defi;
-use defi::config::{AppConfig, Config};
+use defi::config::{load_env, AppConfig, Config};
 use defi::error::Error;
 use defi::jobs::lp;
 use defi::signals::lp::LpThresholds;
@@ -30,6 +30,7 @@ async fn main() {
         .with_writer(std::io::stdout)
         .with_max_level(tracing::Level::INFO)
         .try_init();
+    load_env();
     if let Err(error) = run(cli).await {
         eprintln!("{error}");
         std::process::exit(error.exit_code());
