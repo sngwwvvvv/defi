@@ -212,8 +212,9 @@ Expected: FAIL — module/type missing.
 - `axum`, `sqlx`, `uuid`, `toml`을 optional로 추가하고 정확 버전으로 고정한다.
   `sqlx` features: `["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json", "migrate", "macros"]`.
 - `[dev-dependencies]`에 `tower = "=0.5..."`, `http-body-util = "=0.1..."` 추가.
-- `[[bin]] defi-api`, `defi-cron`은 `required-features = ["server"]`.
-- `[[bin]] defi-admin`은 `required-features = ["cli"]`.
+- `[[bin]]` 항목은 이 Task에서 추가하지 않는다. 파일이 없으면 cargo가 실패한다.
+  `defi-api`(Task 6, `server`), `defi-cron`(Task 10, `server`), `defi-admin`(Task 11, `cli`)는
+  각 바이너리를 만드는 Task가 자기 `[[bin]]`과 `required-features`를 추가한다.
 
 `build.rs`:
 - `git rev-parse --short HEAD` 성공 시 `cargo:rustc-env=DEFI_GIT_SHA=<sha>`, 실패 시 `unknown`.
@@ -668,6 +669,7 @@ impl axum::response::IntoResponse for ApiError { /* status mapping */ }
 - `health`는 `SELECT 1`; 실패 시 503.
 
 `src/lib.rs`에 `#[cfg(feature = "server")] pub mod server;`를 추가한다.
+`Cargo.toml`에 `[[bin]] name = "defi-api", path = "src/bin/defi-api.rs", required-features = ["server"]`를 추가한다.
 
 `src/bin/defi-api.rs`:
 - `AppConfig::from_env()`, `Db::connect`, `migrate`, `axum::serve(TcpListener, router)`.
@@ -1074,6 +1076,8 @@ enum Command { Lp }
 `LpThresholds::default()` 값은 설계 §7:
 250_000 / 0.05 / 20.0 / 10.0 / 25.0 / 5.0 / 20.0 / 7200 / 50.0 / 30.
 
+`Cargo.toml`에 `[[bin]] name = "defi-cron", path = "src/bin/defi-cron.rs", required-features = ["server"]`를 추가한다.
+
 - [ ] **Step 4: Run tests**
 
 Run: `cargo test --features server --test lp_job -- --ignored`
@@ -1154,10 +1158,10 @@ API:
 - 응답은 `Position`/`Signal`/`Nav` JSON.
 
 `defi-admin`:
-- `clap` derive. 각 서브커맨드의 인자는 `String`/`f64`로 받고, 숫자는 `f64` 파싱 실패 시 `Error::Usage`(exit 2).
-- `DEFI_API_URL`, `DEFI_API_TOKEN` 필수. 없으면 `Error::Config`.
+- `clap` derive. 각 서브커맨드의 인자는 `String`/`f64`로 받고, 숫자는 `f64` 파싱 실패 시 `Error::Usage`(exit 2).- `DEFI_API_URL`, `DEFI_API_TOKEN` 필수. 없으면 `Error::Config`.
 - `reqwest::Client`로 JSON POST. non-2xx는 응답 body를 포함한 `Error::Api`.
 - stdout에 API가 반환한 값을 그대로 출력(숫자 포맷은 `{}`).
+- `Cargo.toml`에 `[[bin]] name = "defi-admin", path = "src/bin/defi-admin.rs", required-features = ["cli"]`를 추가한다.
 
 `README.md`에 추가:
 ```sh
