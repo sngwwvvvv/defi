@@ -12,6 +12,8 @@ const POOL: &str = "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82";
 fn snapshot(taken_at: chrono::DateTime<Utc>, price_ratio: f64) -> PoolSnapshot {
     PoolSnapshot {
         pool_address: POOL.to_string(),
+        base_token: None,
+        quote_token: None,
         taken_at,
         block_number: Some(42),
         reserve0: "1000000000000000000".to_string(),

@@ -226,6 +226,18 @@ fn signal_not_found(id: Uuid) -> Error {
     }
 }
 
+/// Fetch the position recorded for a signal, if any.
+pub async fn get_by_signal(db: &Db, signal_id: Uuid) -> Result<Option<Position>, Error> {
+    let row = sqlx::query_as::<_, PositionRow>(&format!(
+        "SELECT {COLUMNS} FROM positions WHERE signal_id = $1"
+    ))
+    .bind(signal_id)
+    .fetch_optional(db.pool())
+    .await
+    .map_err(db_error)?;
+    row.map(PositionRow::into_position).transpose()
+}
+
 /// Record a fill for a signal, returning the existing row when it was already filled.
 ///
 /// The row lock on the signal serialises concurrent fills, and the insert plus signal

@@ -28,6 +28,8 @@ create table protocol_snapshots (
 create table pool_snapshots (
     id bigserial primary key,
     pool_address text,
+    base_token text,
+    quote_token text,
     taken_at timestamptz,
     block_number bigint,
     reserve0 text,

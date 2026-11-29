@@ -40,11 +40,19 @@ async fn insert_signal(db: &Db, dedupe_key: &str, mode: Mode) -> Uuid {
         .unwrap()
 }
 
+async fn insert_action_signal(db: &Db, dedupe_key: &str, mode: Mode, action: Action) -> Uuid {
+    let mut signal = new_signal(dedupe_key, mode);
+    signal.action = action;
+    signals::insert(db, &signal).await.unwrap().unwrap()
+}
+
 async fn insert_snapshot(db: &Db, age_minutes: i64, price_ratio: f64, liquidity_usd: f64) {
     pools::insert(
         db,
         &pools::PoolSnapshot {
             pool_address: POOL.to_string(),
+            base_token: None,
+            quote_token: None,
             taken_at: Utc::now() - Duration::minutes(age_minutes),
             block_number: Some(42),
             reserve0: "1000".to_string(),
@@ -173,6 +181,65 @@ async fn fill_in_wrong_mode_is_409() {
         .await
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn fill_rejects_non_enter_signal() {
+    let _guard = DB_LOCK.lock().await;
+    let db = test_db().await;
+    let signal = insert_action_signal(&db, "fill-exit", Mode::Paper, Action::Exit).await;
+    let napp = app(db.clone(), Mode::Paper);
+
+    let (status, body) = post(
+        &napp,
+        "/v1/positions",
+        json!({ "signal_id": signal, "size_usd": 500.0, "entry_ratio": 0.8 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].is_string());
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM positions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(
+        signals::get(&db, signal).await.unwrap().status,
+        SignalStatus::Proposed
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn fill_rejects_ignored_signal() {
+    let _guard = DB_LOCK.lock().await;
+    let db = test_db().await;
+    let signal = insert_signal(&db, "fill-ignored", Mode::Paper).await;
+    signals::set_status(&db, signal, SignalStatus::Ignored)
+        .await
+        .unwrap();
+    let napp = app(db.clone(), Mode::Paper);
+
+    let (status, body) = post(
+        &napp,
+        "/v1/positions",
+        json!({ "signal_id": signal, "size_usd": 500.0, "entry_ratio": 0.8 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].is_string());
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM positions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(
+        signals::get(&db, signal).await.unwrap().status,
+        SignalStatus::Ignored
+    );
 }
 
 #[tokio::test]

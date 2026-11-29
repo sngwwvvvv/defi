@@ -212,6 +212,8 @@ async fn pool_snapshot_returns_the_latest_reading() {
     for (minutes, ratio) in [(10, 400.0), (0, 401.0)] {
         let snapshot = pools::PoolSnapshot {
             pool_address: POOL.to_string(),
+            base_token: None,
+            quote_token: None,
             taken_at: now - Duration::minutes(minutes),
             block_number: Some(42),
             reserve0: "1000".to_string(),

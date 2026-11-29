@@ -239,6 +239,11 @@ impl Defi {
         .await
     }
 
+    /// Every PancakeSwap V2 pool that holds `token`, for held-pool monitoring.
+    pub async fn dex_pools_by_token(&self, token: &Address) -> Result<Vec<DexPool>, Error> {
+        dexpaprika::pools_by_token(&self.http, &self.base.dexpaprika, token, "pancakeswap_v2").await
+    }
+
     pub async fn dex_token(&self, address: &Address) -> Result<DexTokenDetail, Error> {
         let mut detail = dexpaprika::token(&self.http, &self.base.dexpaprika, address).await?;
         if let Some(bnb) = self.bnb_price_usd().await {

@@ -117,6 +117,8 @@ pub async fn snapshot_pool(
 
     Ok(Some(PoolSnapshot {
         pool_address: pool.pool_address.to_string(),
+        base_token: Some(pool.base.to_string()),
+        quote_token: Some(pool.quote.to_string()),
         taken_at: now,
         block_number: None,
         reserve0: reserve_base.to_string(),
@@ -224,8 +226,42 @@ async fn collect_and_evaluate(
     };
     stats.candidates = candidates.len();
 
+    // Open positions are read before snapshots: a held pool outside the
+    // candidate list still needs a fresh reading for exit rules.
+    // OFF has no mode of its own in positions; watching every open position keeps
+    // exits alive while entries are suppressed.
+    let mode_filter = if mode == Mode::Off { None } else { Some(mode) };
+    let open = positions::list(db, mode_filter, Some(PositionStatus::Open)).await?;
+    let open_lp: Vec<&Position> = open
+        .iter()
+        .filter(|position| position.strategy == Strategy::Lp.as_str())
+        .collect();
+
+    let mut snapshot_pools = candidates.clone();
+    let candidate_addresses: HashSet<String> = snapshot_pools
+        .iter()
+        .map(|pool| pool.pool_address.to_string())
+        .collect();
+    let mut seen = candidate_addresses.clone();
+    for position in &open_lp {
+        if !seen.insert(position.subject_id.clone()) {
+            continue;
+        }
+        match held_pool(defi, db, &position.subject_id).await {
+            Ok(Some(pool)) => snapshot_pools.push(pool),
+            Ok(None) => errors.push(format!("pool not listed: {}", position.subject_id)),
+            Err(error) => {
+                tracing::warn!(
+                    pool = %position.subject_id,
+                    "held pool lookup failed: {error}"
+                );
+                errors.push(format!("pool not listed: {}", position.subject_id));
+            }
+        }
+    }
+
     let mut markets = Vec::new();
-    for pool in &candidates {
+    for pool in &snapshot_pools {
         let snapshot = match snapshot_pool(defi, pool, now).await {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => continue,
@@ -239,7 +275,10 @@ async fn collect_and_evaluate(
         }
         // The fresh reading is still usable this run even if storing it failed.
         stats.snapshots += 1;
-        markets.push(market_from(&snapshot));
+        // Held pools that fell out of the candidate list must not re-enter.
+        if candidate_addresses.contains(&pool.pool_address.to_string()) {
+            markets.push(market_from(&snapshot));
+        }
     }
 
     // No NAV row means no portfolio basis: ENTER stays off, never a default.
@@ -275,14 +314,7 @@ async fn collect_and_evaluate(
         }
     }
 
-    // OFF has no mode of its own in positions; watching every open position keeps
-    // exits alive while entries are suppressed.
-    let mode_filter = if mode == Mode::Off { None } else { Some(mode) };
-    let open = positions::list(db, mode_filter, Some(PositionStatus::Open)).await?;
-    for position in open
-        .iter()
-        .filter(|position| position.strategy == Strategy::Lp.as_str())
-    {
+    for &position in &open_lp {
         match position_signal_for(db, position, thresholds, mode, &date, now).await {
             Ok(Some((action, signal))) => match signals::insert(db, &signal).await {
                 Ok(Some(id)) => {
@@ -344,6 +376,24 @@ async fn collect_and_evaluate(
         nav_age_secs,
         errors,
     })
+}
+
+/// The vendor listing for a held pool, found through its snapshot's base token.
+///
+/// `None` means the pool cannot be refreshed; callers keep the stored-snapshot
+/// path and record the address for audit.
+async fn held_pool(defi: &Defi, db: &Db, pool_address: &str) -> Result<Option<DexPool>, Error> {
+    let Some(snapshot) = pools::latest(db, pool_address).await? else {
+        return Ok(None);
+    };
+    let Some(base) = snapshot.base_token.as_deref() else {
+        return Ok(None);
+    };
+    let base = Address::parse(base)?;
+    let pools = defi.dex_pools_by_token(&base).await?;
+    Ok(pools
+        .into_iter()
+        .find(|pool| pool.pool_address.to_string() == pool_address))
 }
 
 /// Whole-chain TVL 30 days ago versus now. Any missing data is risk-off.

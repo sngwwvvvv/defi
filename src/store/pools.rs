@@ -6,13 +6,18 @@ use sqlx::FromRow;
 use crate::error::Error;
 use crate::store::Db;
 
-const COLUMNS: &str = "pool_address, taken_at, block_number, reserve0, reserve1, decimals0, \
-     decimals1, price_ratio, liquidity_usd, volume_usd_24h, fee_apr_proxy AS fee_apr_pct";
+const COLUMNS: &str = "pool_address, base_token, quote_token, taken_at, block_number, reserve0, \
+     reserve1, decimals0, decimals1, price_ratio, liquidity_usd, volume_usd_24h, \
+     fee_apr_proxy AS fee_apr_pct";
 
 /// One on-chain reading of a pool.
 #[derive(Debug, Clone, PartialEq, FromRow, serde::Serialize, serde::Deserialize)]
 pub struct PoolSnapshot {
     pub pool_address: String,
+    /// Base token address, lowercase display form.
+    pub base_token: Option<String>,
+    /// Quote token address, lowercase display form.
+    pub quote_token: Option<String>,
     pub taken_at: DateTime<Utc>,
     pub block_number: Option<i64>,
     /// Base reserve, aligned to base/quote rather than the factory's token0.
@@ -36,11 +41,14 @@ fn db_error(error: sqlx::Error) -> Error {
 /// Record one pool reading.
 pub async fn insert(db: &Db, snapshot: &PoolSnapshot) -> Result<(), Error> {
     sqlx::query(
-        "INSERT INTO pool_snapshots (pool_address, taken_at, block_number, reserve0, reserve1, \
-         decimals0, decimals1, price_ratio, liquidity_usd, volume_usd_24h, fee_apr_proxy) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        "INSERT INTO pool_snapshots (pool_address, base_token, quote_token, taken_at, \
+         block_number, reserve0, reserve1, decimals0, decimals1, price_ratio, liquidity_usd, \
+         volume_usd_24h, fee_apr_proxy) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(&snapshot.pool_address)
+    .bind(&snapshot.base_token)
+    .bind(&snapshot.quote_token)
     .bind(snapshot.taken_at)
     .bind(snapshot.block_number)
     .bind(&snapshot.reserve0)

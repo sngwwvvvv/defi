@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::error::Error;
 use crate::server::{ApiError, AppState};
-use crate::signals::{Signal, SignalStatus};
+use crate::signals::{Action, Signal, SignalStatus};
 use crate::store::positions::{self, Nav, NewPosition, Position, RatioSource};
 use crate::store::{pools, signals};
 
@@ -107,6 +107,30 @@ pub async fn fill(
             "signal {signal_id} is {} but the API is {}",
             signal.mode.as_str(),
             state.mode.as_str()
+        ))
+        .into());
+    }
+    // Only an open ENTER can become a position. A repeated fill of an already
+    // filled signal stays idempotent and returns the row that exists.
+    if signal.action != Action::Enter {
+        return Err(Error::Conflict(format!(
+            "signal {signal_id} is {} and cannot be filled; only ENTER signals can be filled",
+            signal.action.as_str()
+        ))
+        .into());
+    }
+    if !matches!(
+        signal.status,
+        SignalStatus::Proposed | SignalStatus::Acknowledged
+    ) {
+        if signal.status == SignalStatus::Filled {
+            if let Some(position) = positions::get_by_signal(&state.db, signal_id).await? {
+                return Ok((StatusCode::CREATED, Json(position)));
+            }
+        }
+        return Err(Error::Conflict(format!(
+            "signal {signal_id} is {} and cannot be filled; only proposed or acknowledged signals can be filled",
+            signal.status.as_str()
         ))
         .into());
     }

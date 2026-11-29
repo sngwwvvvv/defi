@@ -13,7 +13,7 @@ use defi::signals::lp::LpThresholds;
 use defi::signals::{Action, Mode};
 use defi::store::{self, Db};
 use serde_json::json;
-use wiremock::matchers::{body_string_contains, method, path};
+use wiremock::matchers::{body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const A: &str = "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82";
@@ -117,6 +117,19 @@ async fn mount_pools(server: &MockServer, rows: Vec<serde_json::Value>) {
         .await;
 }
 
+/// Token-scoped pool search, used to find a held pool outside the candidate list.
+async fn mount_pools_by_token(server: &MockServer, token: &str, rows: Vec<serde_json::Value>) {
+    Mock::given(method("GET"))
+        .and(path("/networks/bsc/pools/search"))
+        .and(query_param("token_address", token))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": rows,
+            "has_next_page": false
+        })))
+        .mount(server)
+        .await;
+}
+
 async fn mount_pools_error(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/networks/bsc/pools/search"))
@@ -170,6 +183,8 @@ async fn mount_healthy_candidate(server: &MockServer) {
 fn snapshot(pool: &str, taken_at: DateTime<Utc>, price_ratio: f64) -> store::pools::PoolSnapshot {
     store::pools::PoolSnapshot {
         pool_address: pool.to_string(),
+        base_token: None,
+        quote_token: None,
         taken_at,
         block_number: None,
         reserve0: "1000000".to_string(),
@@ -708,4 +723,122 @@ async fn fresh_nav_allows_enter() {
         .filter(|signal| signal.action == Action::Enter)
         .count();
     assert_eq!(enters, 1);
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn held_pool_outside_candidates_still_gets_a_fresh_snapshot_and_exit() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    let now = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+    mount_curated(&server).await;
+    // The held pool is findable by token but absent from the candidate list.
+    mount_pools_by_token(
+        &server,
+        A,
+        vec![pool_row(PAIR, A, B, 1_000_000.0, 300_000.0)],
+    )
+    .await;
+    mount_pools(&server, Vec::new()).await;
+    mount_regime(&server, 100.0, 120.0, now).await;
+    mount_pair(&server).await;
+
+    let db = test_db().await;
+    let mut stale = snapshot(PAIR, now - chrono::Duration::hours(3), 1.0);
+    stale.base_token = Some(A.to_string());
+    stale.quote_token = Some(B.to_string());
+    store::pools::insert(&db, &stale).await.unwrap();
+    // Entry 0.7 against the fresh 1.0 ratio is +42.8%, over the 20% exit limit.
+    open_position(
+        &db,
+        PAIR,
+        Mode::Paper,
+        Some(0.7),
+        1_000_000.0,
+        now - chrono::Duration::days(5),
+    )
+    .await;
+
+    let defi = Defi::new(config(&server)).unwrap();
+    let stats = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
+        .await
+        .unwrap();
+
+    assert_eq!(stats.candidates, 0);
+    assert_eq!(stats.snapshots, 1);
+    assert_eq!(stats.exited, 1);
+    assert_eq!(stats.no_data, 0);
+
+    let fresh: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pool_snapshots WHERE pool_address = $1 AND taken_at = $2",
+    )
+    .bind(PAIR)
+    .bind(now)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(fresh, 1);
+
+    let signals = lp_signals(&db).await;
+    let exits: Vec<_> = signals
+        .iter()
+        .filter(|signal| signal.action == Action::Exit)
+        .collect();
+    assert_eq!(exits.len(), 1);
+    assert_eq!(exits[0].subject_id, PAIR);
+    assert!(!signals.iter().any(|signal| signal.action == Action::NoData));
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn held_pool_missing_from_vendor_list_degrades_to_no_data() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    let now = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+    mount_curated(&server).await;
+    // The token lookup returns no pool matching the held address.
+    mount_pools_by_token(&server, A, Vec::new()).await;
+    mount_pools(&server, Vec::new()).await;
+    mount_regime(&server, 100.0, 120.0, now).await;
+
+    let db = test_db().await;
+    let mut stale = snapshot(HELD, now - chrono::Duration::hours(3), 1.3);
+    stale.base_token = Some(A.to_string());
+    stale.quote_token = Some(B.to_string());
+    store::pools::insert(&db, &stale).await.unwrap();
+    open_position(
+        &db,
+        HELD,
+        Mode::Paper,
+        Some(1.0),
+        1_000_000.0,
+        now - chrono::Duration::days(5),
+    )
+    .await;
+
+    let defi = Defi::new(config(&server)).unwrap();
+    let stats = lp::run(&defi, &db, &LpThresholds::default(), Mode::Paper, now)
+        .await
+        .unwrap();
+
+    assert_eq!(stats.candidates, 0);
+    assert_eq!(stats.snapshots, 0);
+    assert_eq!(stats.exited, 0);
+    assert_eq!(stats.no_data, 1);
+
+    let signals = lp_signals(&db).await;
+    assert_eq!(signals.len(), 1);
+    assert_eq!(signals[0].action, Action::NoData);
+    assert_eq!(signals[0].subject_id, HELD);
+
+    let (status, stats_json): (String, Option<serde_json::Value>) =
+        sqlx::query_as("SELECT status, stats FROM runs WHERE job = 'lp' ORDER BY id DESC LIMIT 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(status, "ok");
+    let errors = stats_json.unwrap()["errors"].as_array().unwrap().clone();
+    assert!(errors
+        .iter()
+        .any(|error| error.as_str() == Some(&format!("pool not listed: {HELD}"))));
 }

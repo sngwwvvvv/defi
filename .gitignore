@@ -2,3 +2,4 @@
 defi.egg-info
 target/
 .superpowers/
+.env
