@@ -7,6 +7,7 @@ use crate::error::Error;
 
 pub mod pools;
 pub mod positions;
+pub mod protocols;
 pub mod signals;
 
 /// PostgreSQL connection pool used by the server and its jobs.
