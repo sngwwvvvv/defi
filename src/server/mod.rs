@@ -12,6 +12,7 @@ use crate::signals::Mode;
 use crate::store::Db;
 
 pub mod error;
+mod read;
 
 pub use error::ApiError;
 
@@ -38,6 +39,12 @@ pub fn router(state: AppState) -> Router {
     let public = Router::new().route("/health", get(health));
     let private = Router::new()
         .route("/v1/version", get(version))
+        .route("/v1/signals", get(read::list_signals))
+        .route("/v1/signals/{id}", get(read::signal_detail))
+        .route("/v1/positions", get(read::list_positions))
+        .route("/v1/nav", get(read::nav))
+        .route("/v1/pools/{address}/snapshot", get(read::pool_snapshot))
+        .route("/v1/brief", get(read::brief))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_token));
 
     public.merge(private).with_state(state)

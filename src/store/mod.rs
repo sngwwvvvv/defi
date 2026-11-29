@@ -5,6 +5,7 @@ use sqlx::PgPool;
 
 use crate::error::Error;
 
+pub mod pools;
 pub mod positions;
 pub mod signals;
 
