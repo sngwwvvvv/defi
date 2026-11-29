@@ -18,6 +18,7 @@ pub mod signals;
 #[cfg(feature = "server")]
 pub mod store;
 pub mod types;
+pub mod universe;
 
 #[cfg(test)]
 mod tests {

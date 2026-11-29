@@ -1,9 +1,9 @@
 //! DefiLlama provider: protocol TVL, chain TVL, and token prices.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-use chrono::{TimeZone, Utc};
+use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
@@ -50,6 +50,8 @@ pub struct Protocol {
     pub change_7d: Option<f64>,
     #[serde(default)]
     pub slug: Option<String>,
+    #[serde(rename = "parentProtocol", default)]
+    pub parent_protocol: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +82,8 @@ pub struct ProtocolMeta {
 pub struct ProtocolDetail {
     pub meta: ProtocolMeta,
     pub tvl: TimeSeries,
+    /// Per-chain TVL keyed by DefiLlama chain name (includes `-borrowed`/`-staking` keys).
+    pub chain_tvls: HashMap<String, TimeSeries>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,11 +131,19 @@ struct RawChainTvlPoint {
 }
 
 #[derive(Debug, Deserialize)]
+struct RawChainSeries {
+    #[serde(default)]
+    tvl: Vec<RawPoint>,
+}
+
+#[derive(Debug, Deserialize)]
 struct RawProtocolDetail {
     #[serde(flatten)]
     meta: ProtocolMeta,
     #[serde(default)]
     tvl: Vec<RawPoint>,
+    #[serde(rename = "chainTvls", default)]
+    chain_tvls: HashMap<String, RawChainSeries>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -191,11 +203,39 @@ pub fn parse_prices(bytes: &[u8]) -> Result<HashMap<String, PricePoint>, Error> 
 
 impl RawProtocolDetail {
     fn into_detail(self) -> Result<ProtocolDetail, Error> {
+        let mut chain_tvls = HashMap::with_capacity(self.chain_tvls.len());
+        for (chain, raw) in self.chain_tvls {
+            chain_tvls.insert(chain, TimeSeries::new(points_from_raw(raw.tvl)?));
+        }
         Ok(ProtocolDetail {
             meta: self.meta,
             tvl: TimeSeries::new(points_from_raw(self.tvl)?),
+            chain_tvls,
         })
     }
+}
+
+/// Adds the configured chains point by point (case-insensitive names). `None` when no
+/// configured chain has data. Borrowed/staking keys are never matched.
+pub fn sum_chain_tvl(detail: &ProtocolDetail, chains: &[String]) -> Option<TimeSeries> {
+    let mut sums: BTreeMap<DateTime<Utc>, f64> = BTreeMap::new();
+    for wanted in chains {
+        for (name, series) in &detail.chain_tvls {
+            if name.eq_ignore_ascii_case(wanted) {
+                for point in series.points() {
+                    *sums.entry(point.ts).or_default() += point.value;
+                }
+            }
+        }
+    }
+    if sums.is_empty() {
+        return None;
+    }
+    Some(TimeSeries::new(
+        sums.into_iter()
+            .map(|(ts, value)| Point { ts, value })
+            .collect(),
+    ))
 }
 
 fn points_from_raw(raw: Vec<RawPoint>) -> Result<Vec<Point>, Error> {

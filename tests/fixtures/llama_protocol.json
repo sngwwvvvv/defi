@@ -14,7 +14,7 @@
     { "date": 1541376000, "totalLiquidityUSD": 42000 }
   ],
   "chainTvls": {
-    "Ethereum": [{ "date": 1541203200, "totalLiquidityUSD": 34643 }]
+    "Ethereum": { "tvl": [{ "date": 1541203200, "totalLiquidityUSD": 34643 }] }
   },
   "currentChainTvls": { "Ethereum": 42000 },
   "mcap": 123

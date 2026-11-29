@@ -24,6 +24,8 @@ fn parses_protocol_detail_with_integer_dates() {
         "2018-11-03T00:00:00+00:00"
     );
     assert_eq!(detail.tvl.last().unwrap().value, 42000.0);
+    assert_eq!(detail.chain_tvls["Ethereum"].len(), 1);
+    assert_eq!(detail.chain_tvls["Ethereum"].last().unwrap().value, 34643.0);
 }
 
 #[test]
