@@ -6,7 +6,7 @@ use axum::Router;
 use chrono::{Duration, Utc};
 use defi::server::{router, AppState};
 use defi::signals::{Action, Mode, NewSignal, SignalStatus, Strategy};
-use defi::store::{pools, signals, Db};
+use defi::store::{pools, protocols, signals, Db};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -46,6 +46,34 @@ async fn insert_action_signal(db: &Db, dedupe_key: &str, mode: Mode, action: Act
     signals::insert(db, &signal).await.unwrap().unwrap()
 }
 
+async fn insert_rotation_signal(db: &Db, slug: &str, mode: Mode) -> Uuid {
+    let mut signal = new_signal(&format!("rotation-{slug}"), mode);
+    signal.strategy = Strategy::Rotation;
+    signal.subject_type = "protocol".to_string();
+    signal.subject_id = slug.to_string();
+    signals::insert(db, &signal).await.unwrap().unwrap()
+}
+
+async fn insert_protocol_snapshot(db: &Db, slug: &str, price: f64) {
+    protocols::insert_snapshot(
+        db,
+        &protocols::ProtocolSnapshot {
+            slug: slug.to_string(),
+            taken_at: Utc::now(),
+            tvl_usd: 1_000_000.0,
+            mcap_usd: None,
+            price_usd: price,
+            tvl7_pct: 0.0,
+            tvl30_pct: 0.0,
+            price7_pct: 0.0,
+            price30_pct: 0.0,
+            regime: "risk-on".to_string(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
 async fn insert_snapshot(db: &Db, age_minutes: i64, price_ratio: f64, liquidity_usd: f64) {
     pools::insert(
         db,
@@ -74,8 +102,8 @@ async fn test_db() -> Db {
     let db = Db::connect(&url).await.unwrap();
     db.migrate().await.unwrap();
     sqlx::query(
-        "TRUNCATE signals, positions, position_events, portfolio_snapshots, pool_snapshots \
-         RESTART IDENTITY CASCADE",
+        "TRUNCATE signals, positions, position_events, portfolio_snapshots, pool_snapshots, \
+         protocols, protocol_snapshots RESTART IDENTITY CASCADE",
     )
     .execute(db.pool())
     .await
@@ -364,6 +392,52 @@ async fn fill_derives_ratio_and_liquidity_from_the_latest_snapshot() {
     assert_eq!(position["entry_ratio"], 401.5);
     assert_eq!(position["entry_liquidity_usd"], 300_000.0);
     assert_eq!(position["ratio_source"], "snapshot");
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn rotation_fill_derives_the_entry_price_from_the_snapshot() {
+    let _guard = DB_LOCK.lock().await;
+    let db = test_db().await;
+    let signal = insert_rotation_signal(&db, "aave", Mode::Paper).await;
+    insert_protocol_snapshot(&db, "aave", 90.5).await;
+    let napp = app(db, Mode::Paper);
+
+    let (status, position) = post(
+        &napp,
+        "/v1/positions",
+        json!({ "signal_id": signal, "size_usd": 1000.0 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(position["entry_price_usd"], 90.5);
+    assert!(position["entry_ratio"].is_null());
+    assert!(position["entry_liquidity_usd"].is_null());
+    assert_eq!(position["ratio_source"], "snapshot");
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn rotation_fill_without_snapshot_is_conflict() {
+    let _guard = DB_LOCK.lock().await;
+    let db = test_db().await;
+    let signal = insert_rotation_signal(&db, "aave", Mode::Paper).await;
+    let napp = app(db.clone(), Mode::Paper);
+
+    let (status, body) = post(
+        &napp,
+        "/v1/positions",
+        json!({ "signal_id": signal, "size_usd": 1000.0 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].is_string());
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM positions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }
 
 #[tokio::test]

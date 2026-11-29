@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 use crate::error::Error;
 use crate::server::{ApiError, AppState};
-use crate::signals::{Action, Signal, SignalStatus};
+use crate::signals::{Action, Signal, SignalStatus, Strategy};
 use crate::store::positions::{self, Nav, NewPosition, Position, RatioSource};
-use crate::store::{pools, signals};
+use crate::store::{pools, protocols, signals};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,18 +135,39 @@ pub async fn fill(
         .into());
     }
 
-    let snapshot = pools::latest(&state.db, &signal.subject_id).await?;
-    let entry_liquidity_usd = snapshot.as_ref().map(|snapshot| snapshot.liquidity_usd);
-    let (entry_ratio, ratio_source) = match body.entry_ratio {
-        Some(ratio) => (Some(ratio), RatioSource::Human),
-        None => {
-            let snapshot = snapshot.ok_or_else(|| {
-                Error::Conflict(format!(
-                    "no pool snapshot for {} to derive entry_ratio",
-                    signal.subject_id
-                ))
-            })?;
-            (Some(snapshot.price_ratio), RatioSource::Snapshot)
+    let (entry_ratio, entry_price_usd, entry_liquidity_usd, ratio_source) = match signal.strategy {
+        Strategy::Lp => {
+            let snapshot = pools::latest(&state.db, &signal.subject_id).await?;
+            let entry_liquidity_usd = snapshot.as_ref().map(|snapshot| snapshot.liquidity_usd);
+            let (ratio, source) = match body.entry_ratio {
+                Some(ratio) => (Some(ratio), RatioSource::Human),
+                None => {
+                    let snapshot = snapshot.ok_or_else(|| {
+                        Error::Conflict(format!(
+                            "no pool snapshot for {} to derive entry_ratio",
+                            signal.subject_id
+                        ))
+                    })?;
+                    (Some(snapshot.price_ratio), RatioSource::Snapshot)
+                }
+            };
+            (ratio, body.entry_price_usd, entry_liquidity_usd, source)
+        }
+        Strategy::Rotation => {
+            let snapshot = protocols::latest_snapshot(&state.db, &signal.subject_id)
+                .await?
+                .ok_or_else(|| {
+                    Error::Conflict(format!(
+                        "no protocol snapshot for {} to derive entry_price_usd",
+                        signal.subject_id
+                    ))
+                })?;
+            (
+                body.entry_ratio,
+                body.entry_price_usd.or(Some(snapshot.price_usd)),
+                None,
+                RatioSource::Snapshot,
+            )
         }
     };
 
@@ -156,7 +177,7 @@ pub async fn fill(
             signal_id,
             size_usd: body.size_usd,
             entry_ratio,
-            entry_price_usd: body.entry_price_usd,
+            entry_price_usd,
             entry_liquidity_usd,
             amount_base: body.amount_base,
             amount_quote: body.amount_quote,
