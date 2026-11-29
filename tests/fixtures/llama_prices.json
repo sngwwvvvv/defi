@@ -1,0 +1,18 @@
+{
+  "coins": {
+    "bsc:0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82": {
+      "decimals": 18,
+      "symbol": "CAKE",
+      "price": 1.54267988,
+      "timestamp": 1795928105,
+      "confidence": 0.999
+    },
+    "bsc:0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c": {
+      "decimals": 18,
+      "symbol": "WBNB",
+      "price": 550.02,
+      "timestamp": 1795928105,
+      "confidence": 0.999
+    }
+  }
+}

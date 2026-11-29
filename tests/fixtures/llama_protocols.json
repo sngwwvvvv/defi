@@ -1,0 +1,39 @@
+[
+  {
+    "id": "1",
+    "name": "Uniswap",
+    "symbol": "UNI",
+    "url": "https://uniswap.org",
+    "description": "A decentralized exchange.",
+    "chain": "Ethereum",
+    "logo": null,
+    "audits": "2",
+    "gecko_id": "uniswap",
+    "category": "Dexes",
+    "chains": ["Ethereum"],
+    "tvl": 34643.5,
+    "change_1d": -1.5,
+    "change_7d": null,
+    "mcap": 123456.0,
+    "slug": "uniswap",
+    "listedAt": 1668170565
+  },
+  {
+    "id": "2",
+    "name": "NoTvl",
+    "symbol": null,
+    "url": null,
+    "description": null,
+    "chain": "BSC",
+    "logo": null,
+    "audits": "0",
+    "gecko_id": null,
+    "category": "Lending",
+    "chains": ["BSC"],
+    "tvl": null,
+    "change_1d": null,
+    "change_7d": null,
+    "mcap": null,
+    "slug": "notvl"
+  }
+]

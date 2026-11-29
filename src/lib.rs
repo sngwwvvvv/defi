@@ -4,6 +4,7 @@ pub mod cache;
 pub mod error;
 pub mod http;
 pub mod math;
+pub mod providers;
 pub mod ratelimit;
 pub mod types;
 

@@ -1,0 +1,21 @@
+{
+  "id": "parent#uniswap",
+  "name": "Uniswap",
+  "url": "https://app.uniswap.org/",
+  "description": "Swap, earn, and build.",
+  "logo": null,
+  "chains": ["Ethereum"],
+  "gecko_id": "uniswap",
+  "cmcId": "7083",
+  "symbol": "UNI",
+  "tvl": [
+    { "date": 1541203200, "totalLiquidityUSD": 34643 },
+    { "date": 1541289600, "totalLiquidityUSD": 41268 },
+    { "date": 1541376000, "totalLiquidityUSD": 42000 }
+  ],
+  "chainTvls": {
+    "Ethereum": [{ "date": 1541203200, "totalLiquidityUSD": 34643 }]
+  },
+  "currentChainTvls": { "Ethereum": 42000 },
+  "mcap": 123
+}
