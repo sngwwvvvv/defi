@@ -107,6 +107,22 @@ impl Defi {
         llama::prices(&self.http, &self.base.llama_coins, keys).await
     }
 
+    pub async fn price_history(
+        &self,
+        keys: &[String],
+        start: chrono::DateTime<Utc>,
+        span_days: u32,
+    ) -> Result<std::collections::HashMap<String, TimeSeries>, Error> {
+        llama::price_chart(
+            &self.http,
+            &self.base.llama_coins,
+            keys,
+            start.timestamp(),
+            span_days,
+        )
+        .await
+    }
+
     pub async fn price(&self, ids: &[CoinId], vs: &[Currency]) -> Result<Vec<Quote>, Error> {
         coingecko::price(&self.http, &self.base.coingecko, ids, vs).await
     }

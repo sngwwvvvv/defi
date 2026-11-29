@@ -20,7 +20,7 @@ pub struct UniverseEntry {
     pub detail: ProtocolDetail,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Skipped {
     pub slug: String,
     pub reason: String,

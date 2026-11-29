@@ -151,6 +151,22 @@ struct RawPrices {
     coins: HashMap<String, PricePoint>,
 }
 
+#[derive(Debug, Deserialize)]
+struct RawChart {
+    coins: HashMap<String, RawChartSeries>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawChartSeries {
+    prices: Vec<RawChartPoint>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawChartPoint {
+    timestamp: i64,
+    price: f64,
+}
+
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
     serde_json::from_slice(bytes).map_err(|source| Error::Decode {
         provider: PROVIDER,
@@ -329,4 +345,37 @@ pub async fn prices(
         )
         .await?;
     Ok(raw.coins)
+}
+
+/// Daily price history per coin key (`coingecko:{id}`); keys the vendor lacks are absent.
+pub async fn price_chart(
+    client: &HttpClient,
+    base: &str,
+    keys: &[String],
+    start_secs: i64,
+    span_days: u32,
+) -> Result<HashMap<String, TimeSeries>, Error> {
+    if keys.is_empty() {
+        return Err(Error::Config(
+            "llama: price_chart needs at least one key".to_string(),
+        ));
+    }
+    let joined = keys.join(",");
+    let raw: RawChart = client
+        .get_json_cached(
+            Provider::Llama,
+            &format!("{base}/chart/{joined}?start={start_secs}&span={span_days}&period=1d"),
+            &[],
+            TTL_TVL,
+        )
+        .await?;
+    let mut out = HashMap::with_capacity(raw.coins.len());
+    for (key, series) in raw.coins {
+        let mut points = Vec::with_capacity(series.prices.len());
+        for point in series.prices {
+            points.push(seconds_to_point(point.timestamp, point.price)?);
+        }
+        out.insert(key, TimeSeries::new(points));
+    }
+    Ok(out)
 }

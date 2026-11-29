@@ -2,11 +2,12 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::json;
 
 use crate::api::Defi;
 use crate::error::Error;
+use crate::jobs::regime;
 use crate::providers::bsc_rpc;
 use crate::providers::dexpaprika::{DexPool, PoolFilter};
 use crate::signals::lp::{
@@ -24,8 +25,6 @@ const PANCAKE_V2: &str = "pancakeswap_v2";
 const MAX_CANDIDATES: usize = 10;
 /// Briefing shows at most the top pools, matching the 3 concurrent LP limit.
 const MAX_DAILY_ENTRIES: usize = 3;
-/// Regime compares the latest whole-chain TVL with this many days earlier.
-const REGIME_DAYS: i64 = 30;
 /// A NAV older than this suppresses every ENTER in the run.
 const NAV_MAX_AGE_SECS: i64 = 7 * 86_400;
 /// Above this, `10^decimals` stops being a believable token scale.
@@ -214,7 +213,7 @@ async fn collect_and_evaluate(
     now: DateTime<Utc>,
 ) -> Result<RunOutcome, Error> {
     // Missing or short history is risk-off: never a default of risk-on.
-    let risk_on = regime_risk_on(defi).await;
+    let risk_on = regime::risk_on(defi).await;
 
     let mut errors = Vec::new();
     let mut stats = RunStats {
@@ -400,26 +399,6 @@ async fn held_pool(defi: &Defi, db: &Db, pool_address: &str) -> Result<Option<De
     Ok(pools
         .into_iter()
         .find(|pool| pool.pool_address.to_string() == pool_address))
-}
-
-/// Whole-chain TVL 30 days ago versus now. Any missing data is risk-off.
-async fn regime_risk_on(defi: &Defi) -> bool {
-    let Ok(series) = defi.chain_tvl(None).await else {
-        return false;
-    };
-    let Some(last) = series.last() else {
-        return false;
-    };
-    let cutoff = last.ts - TimeDelta::days(REGIME_DAYS);
-    match series
-        .points()
-        .iter()
-        .rev()
-        .find(|point| point.ts <= cutoff)
-    {
-        Some(base) => last.value.is_finite() && base.value.is_finite() && last.value > base.value,
-        None => false,
-    }
 }
 
 fn market_from(snapshot: &PoolSnapshot) -> LpMarket {
