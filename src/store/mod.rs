@@ -5,6 +5,7 @@ use sqlx::PgPool;
 
 use crate::error::Error;
 
+pub mod positions;
 pub mod signals;
 
 /// PostgreSQL connection pool used by the server and its jobs.
