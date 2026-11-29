@@ -1,6 +1,7 @@
 //! Signal types shared by the advisory jobs and the API.
 
 pub mod lp;
+pub mod rotation;
 
 #[cfg(feature = "server")]
 use chrono::{DateTime, Utc};

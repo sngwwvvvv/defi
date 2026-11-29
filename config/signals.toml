@@ -9,3 +9,15 @@ max_ratio_deviation_pct = 20.0
 max_data_age_secs = 7200
 max_liquidity_drop_pct = 50.0
 review_after_days = 30
+
+[rotation]
+min_tvl_usd = 1000000.0
+universe_size = 15
+top_n = 3
+keep_rank = 5
+max_price_7d_pct = 25.0
+stop_loss_pct = 15.0
+max_hold_days = 30
+max_data_age_days = 1
+chains = ["Ethereum", "Base"]
+excluded_categories = ["Stablecoins", "CEX", "Bridge", "Canonical Bridge", "Chain"]
