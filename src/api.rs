@@ -50,6 +50,7 @@ impl HistoryRequest {
 }
 
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize)]
 pub struct DexPair {
     pub pair_address: Address,
     pub base: TokenRef,

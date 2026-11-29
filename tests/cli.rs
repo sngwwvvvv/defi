@@ -1,0 +1,87 @@
+﻿use std::process::Command;
+
+fn defi() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_defi"));
+    cmd.env_remove("ALCHEMY_API_KEY")
+        .env_remove("DEXPAPRIKA_API_KEY")
+        .env("DEFI_CACHE_DIR", std::env::temp_dir().join("defi-cli-test"));
+    cmd
+}
+
+#[test]
+fn iloss_prints_percent() {
+    let out = defi().args(["iloss", "--ratio", "0.8"]).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "-0.62%");
+}
+
+#[test]
+fn compare_json_is_machine_readable() {
+    let out = defi()
+        .args([
+            "compare",
+            "--days",
+            "20",
+            "--var-a",
+            "0",
+            "--var-b",
+            "150",
+            "--rw-a",
+            "0.01",
+            "--rw-b",
+            "0.05",
+            "--rw-ab",
+            "0.2",
+            "--fees-ab",
+            "0.01",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["buy_hold"], 75.0);
+    assert!((value["stake"].as_f64().unwrap() - 75.6).abs() < 1e-9);
+    assert!((value["farm"].as_f64().unwrap() - 71.96309271789386).abs() < 1e-9);
+    assert_eq!(value["best"], "Stake");
+}
+
+#[test]
+fn unknown_flag_exits_2() {
+    let out = defi().args(["iloss", "--nope"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn missing_alchemy_key_exits_3() {
+    let out = defi()
+        .args(["history", "bitcoin", "--days", "400"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ALCHEMY_API_KEY"));
+}
+
+#[test]
+fn zero_days_is_rejected_before_any_request() {
+    let out = defi()
+        .args(["history", "bitcoin", "--days", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("configuration"));
+}
+
+#[test]
+#[ignore = "needs the live PancakeSwap token list"]
+fn ambiguous_symbol_exits_1_and_lists_candidates() {
+    let out = defi()
+        .args(["dex-token", "dexe"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).to_ascii_lowercase().contains("ambiguous"));
+}
+
