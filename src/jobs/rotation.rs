@@ -20,8 +20,9 @@ use crate::store::Db;
 use crate::types::TimeSeries;
 use crate::universe::{self, Skipped};
 
-/// Price history window: 30 days of lookback plus one day of slack.
-const PRICE_DAYS: u32 = 31;
+/// Price history window: the 30d anchor needs a point at or before `last - 30d`,
+/// so five days of slack keep vendor jitter from emptying the universe.
+const PRICE_DAYS: u32 = 35;
 
 /// One rotation run's counts; stored in `runs.stats` and printed by the cron CLI.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -208,10 +209,16 @@ async fn collect_and_evaluate(
     let regime_label = regime_name(risk_on);
     let mut markets = Vec::new();
     for source in &sources {
+        let skip = |reason: &str| Skipped {
+            slug: source.slug.clone(),
+            reason: reason.to_string(),
+        };
         let Some(series) = prices.get(&format!("coingecko:{}", source.gecko_id)) else {
+            skipped.push(skip("no price series"));
             continue;
         };
         let Some(market) = build_market(source, series) else {
+            skipped.push(skip("incomplete history"));
             continue;
         };
         let snapshot = ProtocolSnapshot {

@@ -13,7 +13,7 @@ use defi::signals::rotation::RotationThresholds;
 use defi::signals::{Action, Mode, NewSignal, Signal, Strategy};
 use defi::store::{self, Db};
 use serde_json::{json, Value};
-use wiremock::matchers::{method, path, path_regex};
+use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 // Tests share one database; serialize them so truncation cannot race.
@@ -129,6 +129,8 @@ async fn mount_chart(server: &MockServer, rows: &[(&str, f64, f64)]) {
         .collect();
     Mock::given(method("GET"))
         .and(path_regex("/chart/.*"))
+        .and(query_param("period", "1d"))
+        .and(query_param("span", "35"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "coins": coins })))
         .mount(server)
         .await;
@@ -410,4 +412,36 @@ async fn protocol_without_price_is_not_a_candidate() {
     assert_eq!(stats.observed, 2);
     assert_eq!(stats.entered, 2);
     assert_eq!(snapshot_count(&db, Some("pendle")).await, 0);
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn missing_price_series_is_recorded_as_skipped() {
+    let _guard = DB_LOCK.lock().await;
+    let server = MockServer::start().await;
+    mount_universe(&server).await;
+    mount_chart(&server, &PRICES[..2]).await;
+    mount_regime(&server, 100.0, 120.0).await;
+    let db = test_db().await;
+    let defi = Defi::new(config(&server)).unwrap();
+
+    let stats = rotation::run(
+        &defi,
+        &db,
+        &RotationThresholds::default(),
+        Mode::Paper,
+        now(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(stats.observed, stats.universe - 1);
+    let run: Value = sqlx::query_scalar("SELECT stats FROM runs WHERE job = 'rotation'")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    let skipped = run["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0]["slug"], "pendle");
+    assert!(skipped[0]["reason"].as_str().unwrap().contains("price"));
 }
