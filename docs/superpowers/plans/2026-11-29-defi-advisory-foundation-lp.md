@@ -590,6 +590,7 @@ axum 서버는 **`src/server/`** 모듈에 만든다.
 - Create: `src/bin/defi-api.rs`
 - Create: `tests/api_auth.rs`
 - Modify: `src/lib.rs`
+- Modify: `src/config.rs`
 - Modify: `Cargo.toml`
 
 **Interfaces:**
@@ -669,7 +670,10 @@ impl axum::response::IntoResponse for ApiError { /* status mapping */ }
 - `health`는 `SELECT 1`; 실패 시 503.
 
 `src/lib.rs`에 `#[cfg(feature = "server")] pub mod server;`를 추가한다.
-`Cargo.toml`에 `[[bin]] name = "defi-api", path = "src/bin/defi-api.rs", required-features = ["server"]`를 추가한다.
+`Cargo.toml`에 `[[bin]] name = "defi-api", path = "src/bin/defi-api.rs", required-features = ["server"]`를 추가하고,
+`tokio` features에 `net`을 추가한다(`axum::serve` + `TcpListener`가 `net`을 요구한다).
+`AppConfig`의 derive `Debug`는 토큰을 찍으므로 수동 `impl fmt::Debug`로 바꿔 `api_token`을 `"***"`로
+가린다. `tests/app_config.rs`에 `format!("{:?}", cfg)`가 토큰 값을 포함하지 않는지 확인하는 테스트를 더한다.
 
 `src/bin/defi-api.rs`:
 - `AppConfig::from_env()`, `Db::connect`, `migrate`, `axum::serve(TcpListener, router)`.
