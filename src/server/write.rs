@@ -163,7 +163,7 @@ pub async fn fill(
                     ))
                 })?;
             (
-                body.entry_ratio,
+                None,
                 body.entry_price_usd.or(Some(snapshot.price_usd)),
                 None,
                 RatioSource::Snapshot,

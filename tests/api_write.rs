@@ -406,7 +406,7 @@ async fn rotation_fill_derives_the_entry_price_from_the_snapshot() {
     let (status, position) = post(
         &napp,
         "/v1/positions",
-        json!({ "signal_id": signal, "size_usd": 1000.0 }),
+        json!({ "signal_id": signal, "size_usd": 1000.0, "entry_ratio": 1.5 }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -431,7 +431,10 @@ async fn rotation_fill_without_snapshot_is_conflict() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(body["error"].is_string());
+    assert!(body["error"]
+        .as_str()
+        .unwrap()
+        .contains("no protocol snapshot"));
 
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM positions")
         .fetch_one(db.pool())
