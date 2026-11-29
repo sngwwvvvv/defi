@@ -1,0 +1,11 @@
+[lp]
+min_liquidity_usd = 250000.0
+min_daily_turnover = 0.05
+min_fee_apr_pct = 20.0
+exit_fee_apr_pct = 10.0
+stress_move_pct = 25.0
+max_stress_il_pct = 5.0
+max_ratio_deviation_pct = 20.0
+max_data_age_secs = 7200
+max_liquidity_drop_pct = 50.0
+review_after_days = 30
