@@ -91,19 +91,25 @@ pub fn simulate(input: &SimInput, thresholds: &RotationThresholds) -> Report {
     }
 
     let split_at = warmup + train_days;
-    let full = segment("full", input, (warmup, input.days), &pre, &post);
-    let train = segment("train", input, (warmup, split_at), &pre, &post);
-    let holdout = segment("holdout", input, (split_at, input.days), &pre, &post);
+    let mut benchmark_missing = false;
+    let mut seg = |label, range| segment(label, input, range, &pre, &post, &mut benchmark_missing);
+    let full = seg("full", (warmup, input.days));
+    let train = seg("train", (warmup, split_at));
+    let holdout = seg("holdout", (split_at, input.days));
 
-    let verdict = if holdout.excess_pct > 0.0 && holdout.max_drawdown_pct >= -10.0 {
-        Verdict::Pass
-    } else {
-        Verdict::Fail
-    };
+    let verdict =
+        if !benchmark_missing && holdout.excess_pct > 0.0 && holdout.max_drawdown_pct >= -10.0 {
+            Verdict::Pass
+        } else {
+            Verdict::Fail
+        };
     let mut warnings =
         vec!["survivorship bias: only protocols with full history are included".to_string()];
     if input.days < 425 {
         warnings.push(format!("short window: {} days", input.days));
+    }
+    if benchmark_missing {
+        warnings.push("benchmark data missing".to_string());
     }
     Report {
         full,
@@ -214,6 +220,7 @@ fn segment(
     (from, to): (usize, usize),
     pre: &[f64],
     post: &[f64],
+    benchmark_missing: &mut bool,
 ) -> SegmentReport {
     let empty = SegmentReport {
         label,
@@ -234,7 +241,10 @@ fn segment(
         max_drawdown_pct = max_drawdown_pct.min((equity / peak - 1.0) * 100.0);
     }
     let return_pct = (post[to - 1] / base - 1.0) * 100.0;
-    let benchmark_return_pct = benchmark_return(input, from, to - 1);
+    let benchmark_return_pct = benchmark_return(input, from, to - 1).unwrap_or_else(|| {
+        *benchmark_missing = true;
+        0.0
+    });
     SegmentReport {
         label,
         return_pct,
@@ -244,21 +254,17 @@ fn segment(
     }
 }
 
-/// 50/50 BTC/ETH bought on day `from` and marked on day `to`, in percent; 0 when prices are missing.
-fn benchmark_return(input: &SimInput, from: usize, to: usize) -> f64 {
+/// 50/50 BTC/ETH bought on day `from` and marked on day `to`, in percent; `None` when a price is missing.
+fn benchmark_return(input: &SimInput, from: usize, to: usize) -> Option<f64> {
     let at = |i: usize| input.start + Duration::days(i as i64);
     let mut growth = 0.0;
     for series in &input.benchmark {
         match (value_at(series, at(from)), value_at(series, at(to))) {
             (Some(first), Some(last)) if first > 0.0 => growth += 0.5 * last / first,
-            _ => return 0.0,
+            _ => return None,
         }
     }
-    if growth.is_finite() {
-        (growth - 1.0) * 100.0
-    } else {
-        0.0
-    }
+    growth.is_finite().then_some((growth - 1.0) * 100.0)
 }
 
 #[cfg(test)]
@@ -386,11 +392,13 @@ mod tests {
 
     #[test]
     fn max_drawdown_uses_daily_marks() {
+        // Day 203 sits between the rebalances on days 198 and 205 and recovers the next day.
         let price = |i: usize| {
-            if i < 250 {
-                100.0 + 0.2 * i as f64
+            let base = 100.0 + 0.1 * i as f64;
+            if i == 203 {
+                base * 0.8
             } else {
-                150.0 - 0.5 * (i - 250) as f64
+                base
             }
         };
         let series = ["a", "b", "c"]
@@ -402,7 +410,7 @@ mod tests {
             })
             .collect();
         let report = simulate(&input(series, 0.0, 0.2, 425), &patient());
-        assert!(report.full.max_drawdown_pct <= -15.0);
+        assert!(report.full.max_drawdown_pct <= -18.0);
     }
 
     #[test]
@@ -431,5 +439,35 @@ mod tests {
         for segment in [&report.full, &report.train, &report.holdout] {
             assert_eq!(segment.max_drawdown_pct, 0.0);
         }
+    }
+
+    #[test]
+    fn lookahead_guard_prevents_a_late_collapse_from_suppressing_early_entries() {
+        let days = 425;
+        let chain_tvl = shaped(start(), days, |i| {
+            if i == days - 1 {
+                1.0
+            } else {
+                100.0 + i as f64
+            }
+        });
+        let mut sim = input(three(1.0, 0.5, days), 0.0, 0.2, days);
+        sim.chain_tvl = chain_tvl;
+        let report = simulate(&sim, &patient());
+        assert!(report.full.return_pct > 0.0);
+    }
+
+    #[test]
+    fn a_missing_benchmark_warns_and_fails() {
+        let mut sim = input(three(1.0, 0.5, 425), 0.0, 0.2, 425);
+        sim.benchmark[1] = TimeSeries::new(Vec::new());
+        let report = simulate(&sim, &patient());
+        let count = report
+            .warnings
+            .iter()
+            .filter(|w| *w == "benchmark data missing")
+            .count();
+        assert_eq!(count, 1);
+        assert_eq!(report.verdict, Verdict::Fail);
     }
 }
