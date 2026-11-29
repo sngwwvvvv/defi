@@ -11,6 +11,7 @@ pub const DEFAULT_RPCS: &[&str] = &["https://bsc-rpc.publicnode.com"];
 pub const PANCAKE_V2_FACTORY: &str = "0xcA143Ce32Fe78f1f7019d7d551a6402fC5350c73";
 pub const SELECTOR_GET_PAIR: [u8; 4] = [0xe6, 0xa4, 0x39, 0x05];
 pub const SELECTOR_GET_RESERVES: [u8; 4] = [0x09, 0x02, 0xf1, 0xac];
+pub const SELECTOR_DECIMALS: [u8; 4] = [0x31, 0x3c, 0xe5, 0x67];
 const PROVIDER: &str = "bsc_rpc";
 
 #[derive(Debug, Clone)]
@@ -70,6 +71,10 @@ pub fn get_reserves_calldata() -> Vec<u8> {
     SELECTOR_GET_RESERVES.to_vec()
 }
 
+pub fn get_decimals_calldata() -> Vec<u8> {
+    SELECTOR_DECIMALS.to_vec()
+}
+
 pub fn decode_address(word: &str) -> Result<Address, Error> {
     let bytes = hex_decode(word)?;
     if bytes.len() < 20 {
@@ -96,6 +101,24 @@ pub fn decode_reserves(word: &str) -> Result<(u128, u128), Error> {
     let mut second = [0u8; 16];
     second.copy_from_slice(&bytes[48..64]);
     Ok((u128::from_be_bytes(first), u128::from_be_bytes(second)))
+}
+
+pub fn decode_decimals(word: &str) -> Result<u8, Error> {
+    let bytes = hex_decode(word)?;
+    if bytes.len() < 32 {
+        return Err(Error::Data {
+            provider: PROVIDER,
+            message: format!("decimals word too short ({} bytes)", bytes.len()),
+        });
+    }
+    let word = &bytes[bytes.len() - 32..];
+    if word[..31].iter().any(|byte| *byte != 0) {
+        return Err(Error::Data {
+            provider: PROVIDER,
+            message: "decimals value does not fit in u8".to_string(),
+        });
+    }
+    Ok(word[31])
 }
 
 fn rpc_error(provider_message: &str) -> Error {
@@ -264,4 +287,13 @@ pub async fn get_reserves(
 ) -> Result<(u128, u128), Error> {
     let result = rpc_call(client, rpcs, pair, &get_reserves_calldata()).await?;
     decode_reserves(&result)
+}
+
+pub async fn get_decimals(
+    client: &HttpClient,
+    rpcs: &[String],
+    token: &Address,
+) -> Result<u8, Error> {
+    let result = rpc_call(client, rpcs, token, &get_decimals_calldata()).await?;
+    decode_decimals(&result)
 }

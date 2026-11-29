@@ -219,6 +219,23 @@ async fn batch_rejection_fails_over_to_the_next_rpc() {
     assert_eq!(results.len(), 2);
 }
 
+#[test]
+fn decode_decimals_reads_uint8() {
+    let word = format!("0x{:064x}", 18u64);
+    assert_eq!(bsc_rpc::decode_decimals(&word).unwrap(), 18);
+    let six = format!("0x{:064x}", 6u64);
+    assert_eq!(bsc_rpc::decode_decimals(&six).unwrap(), 6);
+}
+
+#[test]
+fn decode_decimals_rejects_values_above_255() {
+    let word = format!("0x{:064x}", 256u64);
+    assert!(matches!(
+        bsc_rpc::decode_decimals(&word),
+        Err(Error::Data { .. })
+    ));
+}
+
 #[tokio::test]
 async fn non_hex_rpc_result_is_a_data_error() {
     let server = MockServer::start().await;

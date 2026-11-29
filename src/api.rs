@@ -56,6 +56,8 @@ pub struct DexPair {
     pub quote: TokenRef,
     pub reserve_base: u128,
     pub reserve_quote: u128,
+    pub base_decimals: u8,
+    pub quote_decimals: u8,
     pub price_base_in_quote: f64,
 }
 
@@ -280,7 +282,10 @@ impl Defi {
                 query: format!("{base}/{quote}"),
             });
         }
-        let price = reserve_quote as f64 / reserve_base as f64;
+        let base_decimals = bsc_rpc::get_decimals(&self.http, &self.base.bsc_rpcs, base).await?;
+        let quote_decimals = bsc_rpc::get_decimals(&self.http, &self.base.bsc_rpcs, quote).await?;
+        let price = (reserve_quote as f64 / 10f64.powi(quote_decimals as i32))
+            / (reserve_base as f64 / 10f64.powi(base_decimals as i32));
         let token = |address: Address| TokenRef {
             chain: crate::types::Chain::bsc(),
             address,
@@ -293,6 +298,8 @@ impl Defi {
             quote: token(*quote),
             reserve_base,
             reserve_quote,
+            base_decimals,
+            quote_decimals,
             price_base_in_quote: price,
         })
     }

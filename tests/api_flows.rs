@@ -11,7 +11,7 @@ use defi::providers::dexpaprika::{DexFilter, PoolFilter};
 use defi::ratelimit::Limits;
 use defi::types::{Address, CoinId};
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn config() -> Config {
@@ -164,19 +164,26 @@ fn ambiguous_long_history_symbol_errors() {
 async fn dex_pair_returns_reserves_and_ratio() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/"))
+        .and(body_string_contains("0xe6a43905"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0", "id": 1,
             "result": format!("0x{}{}", "0".repeat(24), "1111111111111111111111111111111111111111")
         })))
-        .up_to_n_times(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path("/"))
+        .and(body_string_contains("0x0902f1ac"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0", "id": 1,
             "result": format!("0x{}{}{}", format!("{:064x}", 1000u128), format!("{:064x}", 2000u128), "0".repeat(64))
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("0x313ce567"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": format!("0x{:064x}", 18u64)
         })))
         .mount(&server)
         .await;
@@ -189,6 +196,53 @@ async fn dex_pair_returns_reserves_and_ratio() {
     assert_eq!(pair.reserve_base, 1000);
     assert_eq!(pair.reserve_quote, 2000);
     assert!((pair.price_base_in_quote - 2.0).abs() < 1e-12);
+}
+
+#[tokio::test]
+async fn dex_pair_normalizes_token_decimals() {
+    // base: 6 decimals, quote: 18 decimals.
+    // reserve_base = 1_000_000 (1.0), reserve_quote = 2e18 (2.0) => price 2.0.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("0xe6a43905"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": format!("0x{}{}", "0".repeat(24), "1111111111111111111111111111111111111111")
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("0x0902f1ac"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": format!("0x{}{}{}", format!("{:064x}", 1_000_000u128), format!("{:064x}", 2_000_000_000_000_000_000u128), "0".repeat(64))
+        })))
+        .mount(&server)
+        .await;
+    for (token, decimals) in [(A, 6u64), (B, 18u64)] {
+        Mock::given(method("POST"))
+            .and(body_string_contains("0x313ce567"))
+            .and(body_string_contains(token))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0", "id": 1,
+                "result": format!("0x{decimals:064x}")
+            })))
+            .mount(&server)
+            .await;
+    }
+
+    let mut cfg = config();
+    cfg.base.bsc_rpcs = vec![server.uri()];
+    let defi = Defi::new(cfg).unwrap();
+    let pair = defi.dex_pair(&addr(A), &addr(B)).await.unwrap();
+
+    assert!(
+        (pair.price_base_in_quote - 2.0).abs() < 1e-12,
+        "price {}",
+        pair.price_base_in_quote
+    );
+    assert_eq!(pair.base_decimals, 6);
+    assert_eq!(pair.quote_decimals, 18);
 }
 
 #[tokio::test]
