@@ -35,7 +35,7 @@ default = ["cli"]
 cli = ["dep:clap", "dep:tracing-subscriber"]
 plot = ["dep:plotters"]
 server = ["dep:axum", "dep:sqlx", "dep:uuid", "dep:toml", "dep:tracing-subscriber"]
-backtest = []
+backtest = ["dep:toml"]
 
 [dependencies]
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
