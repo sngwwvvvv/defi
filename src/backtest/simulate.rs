@@ -13,6 +13,8 @@ use super::{ProtocolSeries, Report, SegmentReport, SimInput, Verdict};
 
 const WARMUP: usize = 30;
 const COST_RATE: f64 = 0.003;
+/// Worst holdout drawdown, in percent, that still passes.
+pub(super) const MAX_HOLDOUT_DRAWDOWN_PCT: f64 = 10.0;
 
 /// `(warmup, train, holdout)` day counts for a supported window length.
 pub fn window(days: usize) -> Result<(usize, usize, usize), Error> {
@@ -97,12 +99,14 @@ pub fn simulate(input: &SimInput, thresholds: &RotationThresholds) -> Report {
     let train = seg("train", (warmup, split_at));
     let holdout = seg("holdout", (split_at, input.days));
 
-    let verdict =
-        if !benchmark_missing && holdout.excess_pct > 0.0 && holdout.max_drawdown_pct >= -10.0 {
-            Verdict::Pass
-        } else {
-            Verdict::Fail
-        };
+    let verdict = if !benchmark_missing
+        && holdout.excess_pct > 0.0
+        && holdout.max_drawdown_pct >= -MAX_HOLDOUT_DRAWDOWN_PCT
+    {
+        Verdict::Pass
+    } else {
+        Verdict::Fail
+    };
     let mut warnings =
         vec!["survivorship bias: only protocols with full history are included".to_string()];
     if input.days < 425 {

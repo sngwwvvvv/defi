@@ -2,7 +2,6 @@
 
 mod simulate;
 
-use std::collections::HashMap;
 use std::fmt;
 
 use chrono::{DateTime, Duration, Utc};
@@ -13,6 +12,8 @@ use crate::providers::llama::sum_chain_tvl;
 use crate::signals::rotation::{value_at, RotationThresholds};
 use crate::types::TimeSeries;
 use crate::universe;
+
+use simulate::MAX_HOLDOUT_DRAWDOWN_PCT;
 
 pub use simulate::{rebalance_cost, simulate, window};
 
@@ -53,6 +54,7 @@ pub enum Verdict {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
+    /// Window length the simulation ran over.
     pub days: usize,
     pub full: SegmentReport,
     pub train: SegmentReport,
@@ -66,8 +68,6 @@ const BENCHMARK_KEYS: [&str; 2] = ["coingecko:bitcoin", "coingecko:ethereum"];
 /// Extra days fetched before the window so `value_at(start)` always finds a point.
 const SLACK_DAYS: i64 = 3;
 const MAX_STALE_DAYS: i64 = 7;
-/// DefiLlama rejects `/chart` requests above 500 keys x span data points.
-const MAX_CHART_POINTS: usize = 500;
 
 /// Backtest the live rotation rules over the longest supported window ending at `now`.
 pub async fn run(
@@ -83,13 +83,9 @@ pub async fn run(
             .map(|entry| format!("coingecko:{}", entry.gecko_id)),
     );
     let fetch_days = 425 + SLACK_DAYS;
-    let mut prices = HashMap::new();
-    for chunk in keys.chunks(MAX_CHART_POINTS / fetch_days as usize) {
-        prices.extend(
-            defi.price_history(chunk, now - Duration::days(fetch_days), fetch_days as u32)
-                .await?,
-        );
-    }
+    let mut prices = defi
+        .price_history(&keys, now - Duration::days(fetch_days), fetch_days as u32)
+        .await?;
     let chain_tvl = defi.chain_tvl(None).await?;
 
     let benchmark = BENCHMARK_KEYS.map(|key| {
@@ -182,7 +178,7 @@ impl fmt::Display for Report {
         };
         writeln!(
             f,
-            "verdict    {verdict}  (holdout excess > 0 and mdd <= 10%)"
+            "verdict    {verdict}  (holdout excess > 0 and mdd <= {MAX_HOLDOUT_DRAWDOWN_PCT}%)"
         )?;
         writeln!(f, "warnings   {}", join_or_dash(&self.warnings))?;
         write!(f, "excluded   {}", join_or_dash(&self.excluded))

@@ -1,4 +1,4 @@
-//! DefiLlama provider: protocol TVL, chain TVL, and token prices.
+﻿//! DefiLlama provider: protocol TVL, chain TVL, and token prices.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -17,6 +17,8 @@ pub const COINS_BASE: &str = "https://coins.llama.fi";
 const TTL_TVL: Duration = Duration::from_secs(300);
 const TTL_PRICE: Duration = Duration::from_secs(60);
 const PROVIDER: &str = "llama";
+/// `/chart` rejects requests above this many keys x span data points.
+const MAX_CHART_POINTS: usize = 500;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -348,6 +350,7 @@ pub async fn prices(
 }
 
 /// Daily price history per coin key (`coingecko:{id}`); keys the vendor lacks are absent.
+/// Keys are requested in chunks that stay under the vendor's data-point limit.
 pub async fn price_chart(
     client: &HttpClient,
     base: &str,
@@ -360,22 +363,24 @@ pub async fn price_chart(
             "llama: price_chart needs at least one key".to_string(),
         ));
     }
-    let joined = keys.join(",");
-    let raw: RawChart = client
-        .get_json_cached(
-            Provider::Llama,
-            &format!("{base}/chart/{joined}?start={start_secs}&span={span_days}&period=1d"),
-            &[],
-            TTL_TVL,
-        )
-        .await?;
-    let mut out = HashMap::with_capacity(raw.coins.len());
-    for (key, series) in raw.coins {
-        let mut points = Vec::with_capacity(series.prices.len());
-        for point in series.prices {
-            points.push(seconds_to_point(point.timestamp, point.price)?);
+    let mut out = HashMap::with_capacity(keys.len());
+    for chunk in keys.chunks((MAX_CHART_POINTS / span_days as usize).max(1)) {
+        let joined = chunk.join(",");
+        let raw: RawChart = client
+            .get_json_cached(
+                Provider::Llama,
+                &format!("{base}/chart/{joined}?start={start_secs}&span={span_days}&period=1d"),
+                &[],
+                TTL_TVL,
+            )
+            .await?;
+        for (key, series) in raw.coins {
+            let mut points = Vec::with_capacity(series.prices.len());
+            for point in series.prices {
+                points.push(seconds_to_point(point.timestamp, point.price)?);
+            }
+            out.insert(key, TimeSeries::new(points));
         }
-        out.insert(key, TimeSeries::new(points));
     }
     Ok(out)
 }

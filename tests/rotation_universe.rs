@@ -329,3 +329,55 @@ async fn the_cap_is_applied_before_the_chain_filter() {
     let slugs: Vec<&str> = entries.iter().map(|e| e.slug.as_str()).collect();
     assert_eq!(slugs, vec!["big", "mid"]);
 }
+
+struct ChartLimit;
+
+impl wiremock::Respond for ChartLimit {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let keys: Vec<&str> = request
+            .url
+            .path()
+            .trim_start_matches("/chart/")
+            .split(',')
+            .collect();
+        let span: usize = request
+            .url
+            .query_pairs()
+            .find(|(name, _)| name == "span")
+            .and_then(|(_, value)| value.parse().ok())
+            .unwrap_or(0);
+        if keys.len() * span > 500 {
+            return ResponseTemplate::new(400).set_body_json(json!({"message": "too many points"}));
+        }
+        let coins: serde_json::Map<String, Value> = keys
+            .iter()
+            .map(|key| {
+                (
+                    (*key).to_string(),
+                    json!({"prices": [{"timestamp": DAY, "price": 1.0}]}),
+                )
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "coins": coins }))
+    }
+}
+
+#[tokio::test]
+async fn price_history_splits_keys_to_stay_under_the_chart_limit() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex("/chart/.*"))
+        .respond_with(ChartLimit)
+        .mount(&server)
+        .await;
+    let keys: Vec<String> = (0..15).map(|i| format!("coingecko:coin{i}")).collect();
+
+    let prices = defi(&server)
+        .price_history(&keys, chrono::Utc::now(), 35)
+        .await
+        .unwrap();
+
+    assert!(keys.iter().all(|key| prices.contains_key(key)));
+    assert_eq!(prices.len(), 15);
+    assert!(server.received_requests().await.unwrap().len() > 1);
+}
