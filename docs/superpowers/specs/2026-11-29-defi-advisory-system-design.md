@@ -168,11 +168,14 @@ LP 전략은 이 수정 없이는 시작하지 않는다.
 
 ### 6.2 유니버스 (기본값, 설정 가능)
 
-- DefiLlama `/protocols`에서 카테고리 `Stablecoins`/`CEX` 제외, **Ethereum 또는 Base**에 배포,
-  토큰을 해석할 수 있는 프로토콜만 평가한다.
+- `/protocols`의 행을 **부모 단위로 묶는다.** 그룹 키는 `parentProtocol`에서 `parent#`를 뗀 값이고,
+  없으면 그 행의 `slug`다. (예: `aave-v3`, `aave-v2`, `aave-v4` → `aave`)
+- 그룹 제외: 카테고리가 `Stablecoins`/`CEX`/`Bridge`/`Canonical Bridge`/`Chain`인 그룹.
+- 토큰 해석: 부모 상세의 `gecko_id` → 자식 행의 `gecko_id` → 상세 `symbol`과 CoinGecko id 매칭
+  (id == 그룹 slug → slug 접두사 → 후보가 하나뿐). 실패한 그룹은 제외하고 `runs.stats.skipped`에 남긴다.
 - TVL은 **Ethereum + Base 체인 TVL의 합**으로 측정한다(`/protocol/{slug}`의 `chainTvls`).
   다른 체인의 TVL은 제외하고, 합계가 **$1M** 이상이어야 한다.
-- TVL 상위 **15개**만 평가한다.
+- 체인/TVL 상위 **15개**만 평가한다. `subject_id`는 그룹 slug다(버전이 바뀌어도 안정적).
 - 425일 이상 TVL/가격 이력이 없는 프로토콜은 백테스트에서 제외.
 
 ### 6.3 입력
@@ -567,6 +570,9 @@ runs(id bigserial primary key, job text, started_at timestamptz,
 - **NAV**: 주 1회 `/nav` 수동 갱신, 7일 초과 시 ENTER 억제.
 - **실자금 전환**: §11.1의 중립 기준(8주, 낙폭 10%, 벤치마크 대비 비용 후 초과수익 > 0,
   신호 8개, `NO_DATA` 2회 이하, 규칙 위반 0회)을 그대로 쓴다.
+- **RISK_OFF 파킹 자산**: **Aave v3 USDC (Ethereum/Base)**. USDe/sUSDe는 펀딩·페그 리스크가
+  RISK_OFF 국면과 같은 방향으로 커지므로 안전자산으로 쓰지 않는다(2026-11-29). 파킹 전략의 상세
+  규칙(히스테리시스, 한도, 가드)은 Plan 2.5에서 정한다.
 
 문서에서 기본값으로 확정한 것: 상태 소유권(`positions`가 유일한 진실), `OFF/PAPER/LIVE` 3-state,
 한도 초과는 경고+override 기록, 레짐은 전체 체인 시리즈, `RISK_OFF`는 두 전략의 ENTER 모두 억제,
