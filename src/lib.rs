@@ -1,5 +1,8 @@
 //! Type-safe DeFi analytics: TVL, prices, impermanent loss, and BSC DEX data.
 
+pub mod error;
+pub mod types;
+
 #[cfg(test)]
 mod tests {
     #[test]
