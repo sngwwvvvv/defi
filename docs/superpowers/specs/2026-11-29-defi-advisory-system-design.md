@@ -175,7 +175,8 @@ LP 전략은 이 수정 없이는 시작하지 않는다.
 ### 6.3 입력
 
 - `tvl_now`, `tvl_7d_ago`, `tvl_30d_ago` — 프로토콜 TVL 히스토리에서 계산.
-- `price_now`, `price_7d_ago`, `price_30d_ago` — CoinGecko 일봉.
+- `price_now`, `price_7d_ago`, `price_30d_ago` — DefiLlama coins `/chart`의 `coingecko:<gecko_id>` 일봉
+  (무료 CoinGecko API는 365일까지만 주므로 425일 백테스트에 쓸 수 없다. 라이브와 백테스트가 같은 소스를 쓴다).
 - 체인 전체 TVL 30일 추세 (`/v2/historicalChainTvl`, 이중계상 제외 시리즈).
 
 ### 6.4 규칙 (순수 함수)
@@ -486,7 +487,8 @@ runs(id bigserial primary key, job text, started_at timestamptz,
 
 - 지갑/거래소 키 없음. 벤더 키는 읽기 전용.
 - Postgres 공개 포트 없음, API 토큰 필수, Discord allowlist.
-- 데이터 stale guard: 회전 24시간, LP 2시간.
+- 데이터 stale guard: 회전은 마지막 일봉이 1일 이상 뒤지면 stale(일봉이 00:00 UTC에 찍히므로 벽시계 24시간이
+  아니라 일 단위로 센다), LP는 2시간.
 - 신호 만료: 회전 7일, LP 24시간. 만료 후 재사용 금지.
 - 중복 방지: `dedupe_key` unique.
 - 킬 스위치: `DEFI_MODE=OFF` → ENTER만 억제, EXIT/경고는 유지.
