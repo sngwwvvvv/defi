@@ -63,6 +63,8 @@
 | 페어 단건 | **온체인** `factory.getPair` + `pair.getReserves` (BSC 공개 RPC) | publicnode 배치 100콜/258ms, ~1,500콜/15초 후 429 | DexScreener `token-pairs` → quote 필터 | 불필요 |
 | IL 시뮬 가격 | DefiLlama `coins.llama.fi/prices/current/bsc:{a},bsc:{b}` | 50키/1콜, `price`+`timestamp`+`confidence` | Pancake `wallet-api/v1/prices/list` | 불필요 |
 
+**Alchemy 키 범위**: 키는 **앱 단위**이며 체인별로 발급하지 않는다. 앱 생성 시 지원 체인을 복수 선택하고, RPC는 `{chain}.g.alchemy.com/v2/{key}`처럼 호스트만 체인별로 다르다. Prices API는 단일 호스트 `api.g.alchemy.com/prices/v1/{key}`이고 `symbol` 기반 요청에는 `network` 파라미터가 없으므로 **키 하나로 Ethereum/Base 등을 모두 커버**한다. 주소 기반 조회만 `network`가 필요하며 요청당 최대 3개 네트워크·25개 주소다. 무료 플랜은 앱 5개. (https://www.alchemy.com/docs/create-an-api-key, https://www.alchemy.com/docs/reference/pricing-plans)
+
 ### 3.2 사용하지 않는 것으로 확정
 
 - `api.pancakeswap.info` / `api.pancakeswap.com`: 530 / 502.
