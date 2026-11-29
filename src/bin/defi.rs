@@ -104,6 +104,9 @@ enum Command {
         /// Use the legacy /charts series (double-counts liquid staking)
         #[arg(long)]
         legacy_charts: bool,
+        /// Write a PNG line chart (needs --features plot)
+        #[arg(long)]
+        png: Option<PathBuf>,
     },
     /// Spot price for CoinGecko ids in one or more currencies
     Price {
@@ -139,6 +142,9 @@ enum Command {
         network: Option<String>,
         #[arg(long)]
         address: Option<String>,
+        /// Write a PNG line chart (needs --features plot)
+        #[arg(long)]
+        png: Option<PathBuf>,
     },
     /// Bulk BSC tokens (DexPaprika)
     DexTokens {
@@ -282,13 +288,17 @@ async fn run(cli: Cli) -> Result<(), Error> {
         Command::ChainTvl {
             chain,
             legacy_charts,
+            png,
         } => {
             let series = if legacy_charts {
                 defi.legacy_charts().await?
             } else {
                 defi.chain_tvl(chain.as_deref()).await?
             };
-            print_series(&series, cli.format)
+            match png {
+                Some(path) => write_line_png(&series, &path),
+                None => print_series(&series, cli.format),
+            }
         }
         Command::Price { ids, vs } => {
             if cli.format == OutputFormat::Csv {
@@ -323,6 +333,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
             symbol,
             network,
             address,
+            png,
         } => {
             let mut request = HistoryRequest::new(coin_id, "usd", days);
             request.provider = match provider {
@@ -344,7 +355,10 @@ async fn run(cli: Cli) -> Result<(), Error> {
                 }
             }
             let series = defi.history(&request).await?;
-            print_series(&series, cli.format)
+            match png {
+                Some(path) => write_line_png(&series, &path),
+                None => print_series(&series, cli.format),
+            }
         }
         Command::DexTokens { dex, limit, all } => {
             if cli.format == OutputFormat::Csv {
@@ -500,3 +514,18 @@ fn apply_rate_limits(config: &mut Config, entries: &[String]) -> Result<(), Erro
     Ok(())
 }
 
+
+
+fn write_line_png(series: &TimeSeries, path: &std::path::Path) -> Result<(), Error> {
+    #[cfg(feature = "plot")]
+    {
+        defi::plot::write_line_png(series, path)
+    }
+    #[cfg(not(feature = "plot"))]
+    {
+        let _ = (series, path);
+        Err(Error::Config(
+            "--png needs a build with --features plot".to_string(),
+        ))
+    }
+}

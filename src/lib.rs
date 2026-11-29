@@ -6,6 +6,8 @@ pub mod config;
 pub mod error;
 pub mod http;
 pub mod math;
+#[cfg(feature = "plot")]
+pub mod plot;
 pub mod providers;
 pub mod ratelimit;
 pub mod types;
