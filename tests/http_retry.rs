@@ -220,3 +220,29 @@ async fn retry_after_seconds_is_honored() {
     assert!(body.ok);
     assert!(start.elapsed() >= Duration::from_secs(1));
 }
+
+#[tokio::test]
+async fn coingecko_error_envelope_becomes_api_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": { "error_code": 429, "error_message": "You have exceeded the Rate Limit" }
+        })))
+        .mount(&server)
+        .await;
+
+    let limits = RateLimiter::new(Limits::custom(
+        Provider::CoinGecko,
+        1000,
+        Duration::from_secs(1),
+    ));
+    let c = HttpClient::new(config(0), limits, None).unwrap();
+    let err = c
+        .get_json::<OkBody>(Provider::CoinGecko, &format!("{}/status", server.uri()), &[])
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::Api { .. }));
+    assert!(err.to_string().contains("Rate Limit"));
+}

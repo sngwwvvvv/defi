@@ -1,0 +1,9 @@
+[
+  { "id": "bitcoin", "symbol": "btc", "name": "Bitcoin", "platforms": {} },
+  {
+    "id": "chainlink",
+    "symbol": "link",
+    "name": "Chainlink",
+    "platforms": { "ethereum": "0x514910771af9ca656af840dff83e8264ecf986ca" }
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "name": "Bitcoin",
+  "tickers": [
+    {
+      "base": "BTC",
+      "target": "USD",
+      "market": { "name": "Binance" },
+      "last": 59250.0,
+      "volume": 1234.5,
+      "converted_last": { "usd": 59250.0 },
+      "converted_volume": { "usd": 73123456.0 },
+      "timestamp": "2026-11-29T04:00:00.000Z",
+      "trust_score": "green"
+    }
+  ]
+}

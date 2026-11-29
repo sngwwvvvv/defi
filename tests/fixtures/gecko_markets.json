@@ -1,0 +1,13 @@
+[
+  {
+    "id": "bitcoin",
+    "symbol": "btc",
+    "name": "Bitcoin",
+    "current_price": 59268.0,
+    "market_cap": 1192528069976.0,
+    "market_cap_rank": 1,
+    "total_volume": 13687592522.0,
+    "price_change_percentage_24h": -1.15,
+    "last_updated": "2026-11-29T04:35:53.000Z"
+  }
+]
