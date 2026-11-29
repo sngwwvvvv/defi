@@ -1,12 +1,82 @@
 //! Runtime configuration: endpoints, keys, limits, cache, and timeouts.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::cache::CacheConfig;
+use crate::error::Error;
 use crate::http::HttpConfig;
 use crate::providers::{alchemy, bsc_rpc, coingecko, dexpaprika, llama, pancakeswap};
 use crate::ratelimit::Limits;
+use crate::signals::Mode;
+
+/// Server configuration read from the environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppConfig {
+    pub database_url: String,
+    pub api_token: String,
+    pub mode: Mode,
+    pub port: u16,
+    pub discord_webhook_url: Option<String>,
+    pub defi_api_url: String,
+    pub thresholds_path: PathBuf,
+}
+
+impl AppConfig {
+    pub fn from_env() -> Result<Self, Error> {
+        let vars: HashMap<String, String> = std::env::vars().collect();
+        Self::from_map(&vars)
+    }
+
+    pub fn from_map(map: &HashMap<String, String>) -> Result<Self, Error> {
+        let database_url = required(map, "DATABASE_URL")?;
+        let api_token = required(map, "DEFI_API_TOKEN")?;
+
+        let mode = match map.get("DEFI_MODE") {
+            Some(raw) => raw.parse()?,
+            None => Mode::Paper,
+        };
+
+        let port = match map.get("PORT") {
+            Some(raw) => raw
+                .parse()
+                .map_err(|_| Error::Config(format!("PORT must be a valid u16, got {raw:?}")))?,
+            None => 3000,
+        };
+
+        let defi_api_url = map
+            .get("DEFI_API_URL")
+            .filter(|value| !value.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| "http://127.0.0.1:3000".to_string());
+        let thresholds_path = map
+            .get("DEFI_THRESHOLDS_PATH")
+            .filter(|value| !value.trim().is_empty())
+            .cloned()
+            .map_or_else(|| PathBuf::from("config/signals.toml"), PathBuf::from);
+
+        Ok(Self {
+            database_url,
+            api_token,
+            mode,
+            port,
+            discord_webhook_url: map
+                .get("DISCORD_WEBHOOK_URL")
+                .filter(|value| !value.trim().is_empty())
+                .cloned(),
+            defi_api_url,
+            thresholds_path,
+        })
+    }
+}
+
+fn required(map: &HashMap<String, String>, key: &str) -> Result<String, Error> {
+    map.get(key)
+        .filter(|value| !value.trim().is_empty())
+        .cloned()
+        .ok_or_else(|| Error::Config(format!("{key} is required")))
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Keys {

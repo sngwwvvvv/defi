@@ -10,6 +10,7 @@ pub mod math;
 pub mod plot;
 pub mod providers;
 pub mod ratelimit;
+pub mod signals;
 pub mod types;
 
 #[cfg(test)]
